@@ -11,6 +11,14 @@ import (
 type ServerConfig struct {
 	ServerIP   *string `env:"SERVER_GRPC_IP"`
 	ServerPort int     `env:"SERVER_GRPC_PORT,required"`
+
+	// Mongo config. A replica set is required because we use change streams.
+	MongoHosts              []string `env:"MONGO_REPLICA_URIS,required"`
+	MongoReplicaSet         string   `env:"MONGO_REPLICA_SET,required"`
+	MongoDB                 string   `env:"MONGO_DB,required"`
+	MongoUsername           string   `env:"MONGO_INITDB_ROOT_USERNAME,required"`
+	MongoPassword           string   `env:"MONGO_INITDB_ROOT_PASSWORD,required" json:"-"` // kept out of the logs
+	MongoPingTimeoutSeconds int      `env:"MONGO_PING_TIMEOUT_SECONDS,required"`
 }
 
 var server_config ServerConfig

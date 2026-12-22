@@ -13,7 +13,10 @@ RUN     ./.devcontainer/install-proto-plugins.sh && \
         ./local-dev/apply-proto-go.sh
 
 # Compile project
-RUN     CGO_ENABLED=0 go build -o /app .
+ARG     VERSION=dev
+RUN     CGO_ENABLED=0 go build \
+            -ldflags "-X ${GO_MODULE}/src/grpc/version.version=${VERSION}" \
+            -o /app .
 
 # Actual image
 FROM    alpine:3.24
