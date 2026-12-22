@@ -1,27 +1,27 @@
 package util
 
 import (
-	"unicode"
-
-	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
+	"github.com/clintonveterinaryclinic/transcription-server/src/config"
+	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"golang.org/x/crypto/bcrypt"
 )
 
-func checkOnlyAscii(str string) bool {
-	for i := 0; i < len(str); i++ {
-		if str[i] > unicode.MaxASCII {
-			return false
-		}
+func HashPassword(password string) (string, error) {
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), config.GetServerConfig().PasswordHashCost)
+	if err != nil {
+		log.Error("Unable to hash password:")
+		log.Error("%v", err)
+		return "", err
 	}
-	return true
-}
-
-func HashPassword(password string) (string, genutil.Problem) {
-
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), co)
+	return string(hashedPassword), nil
 }
 
 func PasswordAndHashAreEqual(password string, hashedPassword string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
-	return err != nil
+	return err == nil
+}
+
+// Should be called if we are trying to login, and the requested user does not exist.
+func WasteTime() {
+	HashPassword("adecentlylongstringthatwillbehashedtowastetimeifaloginfails")
 }
