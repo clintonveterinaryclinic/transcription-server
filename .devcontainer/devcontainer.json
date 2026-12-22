@@ -1,0 +1,33 @@
+{
+    "name": "transcription-server",
+    "image": "mcr.microsoft.com/devcontainers/go:1.27-bookworm",
+    "initializeCommand": "docker network create cvc || exit 0",
+    "runArgs": [
+        "--network=cvc",
+        "--name=transcription-server"
+    ],
+    "appPort": [
+        "8081:50051"
+    ],
+    "containerEnv": {
+        "GO_MODULE": "github.com/clintonveterinaryclinic/transcription-server"
+    },
+    "features": {
+        "ghcr.io/devcontainers/features/docker-outside-of-docker:1.11.0": {},
+        "ghcr.io/devcontainers-extra/features/protoc:1.0.3": {
+            "version": "v36.2"
+        }
+    },
+    "postStartCommand": "./.devcontainer/start.sh",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "golang.go@0.58.0",
+                "ms-azuretools.vscode-containers@2.5.2",
+                "drblury.protobuf-vsc@1.6.15",
+                "nicolasvuillamy.vscode-groovy-lint@4.2.1",
+                "mongodb.mongodb-vscode@1.18.5"
+            ]
+        }
+    }
+}

@@ -1,0 +1,4 @@
+src/generated
+
+# Golang stuff
+__debug_bin*
