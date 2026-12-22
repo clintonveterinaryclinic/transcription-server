@@ -14,6 +14,15 @@ import (
 
 // GetClient connects to MongoDB and checks that the primary is reachable.
 // Aborts the program if it isn't. The caller disconnects the client.
+//
+// # Parameters
+//
+//   - config:
+//   - registry:
+//
+// # Returns
+//
+//   - *mongo.Client:
 func GetClient(config *config.ServerConfig, registry *bson.Registry) *mongo.Client {
 	log.Info("Connecting to MongoDB at %v (replica set '%s', database '%s')...",
 		config.MongoHosts, config.MongoReplicaSet, config.MongoDB)
@@ -41,6 +50,16 @@ func GetClient(config *config.ServerConfig, registry *bson.Registry) *mongo.Clie
 	return client
 }
 
+// PingMongo
+//
+// # Parameters
+//
+//   - client:
+//   - config:
+//
+// # Returns
+//
+//   - bool:
 func PingMongo(client *mongo.Client, config *config.ServerConfig) bool {
 
 	// Connect doesn't wait for the server, so ping to find problems now
@@ -54,6 +73,12 @@ func PingMongo(client *mongo.Client, config *config.ServerConfig) bool {
 	return true
 }
 
+// BlockUntilConnected
+//
+// # Parameters
+//
+//   - client:
+//   - config:
 func BlockUntilConnected(client *mongo.Client, config *config.ServerConfig) {
 	for !PingMongo(client, config) {
 		log.Error("Unable to connect to mongo at %q", config.MongoHosts)

@@ -11,56 +11,91 @@ import (
 
 var (
 	privilegesType = reflect.TypeOf(genuser.Privileges(0))
+	stateType      = reflect.TypeOf(genuser.State(0))
 	uuidType       = reflect.TypeOf(uuid.UUID{})
 )
 
 // NewRegistry is the default registry plus codecs for how we store these types:
-//   - genuser.Privileges as its name ("DOCTOR"), not a number
+//   - genuser.Privileges and genuser.State as their name ("DOCTOR"), not a number
 //   - uuid.UUID as binary subtype 4
 //
 // Set it on the client (options.Client().SetRegistry) so decoding results,
 // filters and updates all use it, e.g. bson.M{"privileges": genuser.Privileges_DOCTOR}
 // is sent as "DOCTOR".
+//
+// # Returns
+//
+//   - *bson.Registry:
 func NewRegistry() *bson.Registry {
 	reg := bson.NewRegistry()
 
-	reg.RegisterTypeEncoder(privilegesType, bson.ValueEncoderFunc(encodePrivileges))
-	reg.RegisterTypeDecoder(privilegesType, bson.ValueDecoderFunc(decodePrivileges))
+	registerEnum(reg, privilegesType, genuser.Privileges_name, genuser.Privileges_value)
+	registerEnum(reg, stateType, genuser.State_name, genuser.State_value)
 	reg.RegisterTypeEncoder(uuidType, bson.ValueEncoderFunc(encodeUUID))
 	reg.RegisterTypeDecoder(uuidType, bson.ValueDecoderFunc(decodeUUID))
 
 	return reg
 }
 
-func encodePrivileges(_ bson.EncodeContext, vw bson.ValueWriter, v reflect.Value) error {
-	name, ok := genuser.Privileges_name[int32(v.Int())]
-	if !ok {
-		return fmt.Errorf("unknown privileges %d", v.Int())
-	}
-	return vw.WriteString(name)
+// Stores a protobuf enum as its name. names and values are the maps generated
+// with the enum, e.g. genuser.State_name and genuser.State_value.
+//
+// # Parameters
+//
+//   - reg:
+//   - enum:
+//   - names:
+//   - values:
+func registerEnum(reg *bson.Registry, enum reflect.Type, names map[int32]string, values map[string]int32) {
+	reg.RegisterTypeEncoder(enum, bson.ValueEncoderFunc(func(_ bson.EncodeContext, vw bson.ValueWriter, v reflect.Value) error {
+		name, ok := names[int32(v.Int())]
+		if !ok {
+			return fmt.Errorf("unknown %s %d", enum, v.Int())
+		}
+		return vw.WriteString(name)
+	}))
+	reg.RegisterTypeDecoder(enum, bson.ValueDecoderFunc(func(_ bson.DecodeContext, vr bson.ValueReader, v reflect.Value) error {
+		if vr.Type() != bson.TypeString {
+			return fmt.Errorf("%s must be a string, got BSON type %s", enum, vr.Type())
+		}
+		name, err := vr.ReadString()
+		if err != nil {
+			return err
+		}
+		n, ok := values[name]
+		if !ok {
+			return fmt.Errorf("unknown %s %q", enum, name)
+		}
+		v.SetInt(int64(n))
+		return nil
+	}))
 }
 
-func decodePrivileges(_ bson.DecodeContext, vr bson.ValueReader, v reflect.Value) error {
-	if vr.Type() != bson.TypeString {
-		return fmt.Errorf("privileges must be a string, got BSON type %s", vr.Type())
-	}
-	name, err := vr.ReadString()
-	if err != nil {
-		return err
-	}
-	n, ok := genuser.Privileges_value[name]
-	if !ok {
-		return fmt.Errorf("unknown privileges %q", name)
-	}
-	v.SetInt(int64(n))
-	return nil
-}
-
+// encodeUUID
+//
+// # Parameters
+//
+//   - vw:
+//   - v:
+//
+// # Returns
+//
+//   - error:
 func encodeUUID(_ bson.EncodeContext, vw bson.ValueWriter, v reflect.Value) error {
 	u := v.Interface().(uuid.UUID)
 	return vw.WriteBinaryWithSubtype(u[:], bson.TypeBinaryUUID)
 }
 
+// decodeUUID
+//
+// # Parameters
+//
+//   - vr:
+//   - v:
+//
+// # Returns
+//
+//   - error:
 func decodeUUID(_ bson.DecodeContext, vr bson.ValueReader, v reflect.Value) error {
 	if vr.Type() != bson.TypeBinary {
 		return fmt.Errorf("uuid must be binary, got BSON type %s", vr.Type())

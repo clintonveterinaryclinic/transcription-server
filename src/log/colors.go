@@ -9,6 +9,15 @@ const (
 	colorBlue   = "\033[34m"
 )
 
+// levelColor
+//
+// # Parameters
+//
+//   - level:
+//
+// # Returns
+//
+//   - string:
 func levelColor(level string) string {
 	switch level {
 	case "ERROR":

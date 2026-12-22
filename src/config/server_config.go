@@ -24,6 +24,11 @@ type ServerConfig struct {
 var server_config ServerConfig
 var server_configOnce sync.Once
 
+// GetServerConfig
+//
+// # Returns
+//
+//   - *ServerConfig:
 func GetServerConfig() *ServerConfig {
 	server_configOnce.Do(func() {
 		log.Debug("Loading config from environment variables...")

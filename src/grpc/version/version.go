@@ -18,6 +18,17 @@ type Server struct {
 	genutil.UnimplementedVersionServer
 }
 
+// GetVersion
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genutil.GetVersionResponse:
+//   - error:
 func (s *Server) GetVersion(ctx context.Context, req *genutil.GetVersionRequest) (*genutil.GetVersionResponse, error) {
 	return &genutil.GetVersionResponse{Version: version}, nil
 }

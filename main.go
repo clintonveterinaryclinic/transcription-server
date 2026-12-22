@@ -22,6 +22,7 @@ import (
 	grpcversion "github.com/clintonveterinaryclinic/transcription-server/src/grpc/version"
 )
 
+// main
 func main() {
 	config := config.GetServerConfig()
 
@@ -49,6 +50,15 @@ func main() {
 	}
 }
 
+// makeListener
+//
+// # Parameters
+//
+//   - config:
+//
+// # Returns
+//
+//   - *net.Listener:
 func makeListener(config *config.ServerConfig) *net.Listener {
 	if config.ServerIP == nil {
 		listener, err := net.Listen("tcp", ":"+strconv.Itoa(config.ServerPort))

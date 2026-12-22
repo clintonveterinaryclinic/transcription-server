@@ -24,6 +24,11 @@ type SessionToken struct {
 
 // ApplyIndexes creates the indexes on the session tokens collection. Does
 // nothing if they already exist. Mongo always indexes _id by itself.
+//
+// # Parameters
+//
+//   - ctx:
+//   - db:
 func ApplyIndexes(ctx context.Context, db *mongo.Database) {
 	_, err := db.Collection(Collection).Indexes().CreateMany(ctx, []mongo.IndexModel{
 		// Index on the session token

@@ -12,8 +12,20 @@ import (
 type testDoc struct {
 	ID         uuid.UUID          `bson:"_id"`
 	Privileges genuser.Privileges `bson:"privileges"`
+	State      genuser.State      `bson:"state"`
 }
 
+// marshal
+//
+// # Parameters
+//
+//   - t:
+//   - v:
+//
+// # Returns
+//
+//   - bson.Raw:
+//   - error:
 func marshal(t *testing.T, v any) (bson.Raw, error) {
 	t.Helper()
 	var buf bytes.Buffer
@@ -23,14 +35,29 @@ func marshal(t *testing.T, v any) (bson.Raw, error) {
 	return buf.Bytes(), err
 }
 
+// unmarshal
+//
+// # Parameters
+//
+//   - raw:
+//   - v:
+//
+// # Returns
+//
+//   - error:
 func unmarshal(raw bson.Raw, v any) error {
 	dec := bson.NewDecoder(bson.NewDocumentReader(bytes.NewReader(raw)))
 	dec.SetRegistry(NewRegistry())
 	return dec.Decode(v)
 }
 
+// TestRegistryRoundTrip
+//
+// # Parameters
+//
+//   - t:
 func TestRegistryRoundTrip(t *testing.T) {
-	in := testDoc{ID: uuid.New(), Privileges: genuser.Privileges_DOCTOR}
+	in := testDoc{ID: uuid.New(), Privileges: genuser.Privileges_DOCTOR, State: genuser.State_ACTIVE}
 	raw, err := marshal(t, in)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +69,9 @@ func TestRegistryRoundTrip(t *testing.T) {
 	if name := raw.Lookup("privileges").StringValue(); name != "DOCTOR" {
 		t.Errorf("privileges stored as %q", name)
 	}
+	if name := raw.Lookup("state").StringValue(); name != "ACTIVE" {
+		t.Errorf("state stored as %q", name)
+	}
 
 	var out testDoc
 	if err := unmarshal(raw, &out); err != nil {
@@ -52,6 +82,11 @@ func TestRegistryRoundTrip(t *testing.T) {
 	}
 }
 
+// TestRegistryRejectsBadValues
+//
+// # Parameters
+//
+//   - t:
 func TestRegistryRejectsBadValues(t *testing.T) {
 	if _, err := marshal(t, testDoc{Privileges: 99}); err == nil {
 		t.Error("encoded unknown privileges")
@@ -60,6 +95,7 @@ func TestRegistryRejectsBadValues(t *testing.T) {
 	for name, doc := range map[string]bson.D{
 		"unknown privileges":   {{Key: "privileges", Value: "WIZARD"}},
 		"numeric privileges":   {{Key: "privileges", Value: 2}},
+		"unknown state":        {{Key: "state", Value: "ASLEEP"}},
 		"string uuid":          {{Key: "_id", Value: uuid.NewString()}},
 		"wrong uuid subtype":   {{Key: "_id", Value: bson.Binary{Data: make([]byte, 16)}}},
 		"uuid of wrong length": {{Key: "_id", Value: bson.Binary{Subtype: bson.TypeBinaryUUID, Data: make([]byte, 3)}}},
