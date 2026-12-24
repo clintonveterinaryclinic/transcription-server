@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
+	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
@@ -68,7 +69,7 @@ type DBUser struct {
 	// Not directly editable by users, but is automatically updated when any of the searchable items above are changed.
 	Searchable string `bson:"searchable"`
 
-	// State the user is in. Stored as its name: PENDING_APPROVAL, ACTIVE, or DELETED.
+	// State the user is in. Stored as its name: PENDING_APPROVAL, ACTIVE, DISABLED, or DELETED.
 	State genuser.State `bson:"state"`
 
 	// Sessions associated with the user
@@ -100,6 +101,105 @@ func (u *DBUser) UpdateSearchable() {
 		fields = append(fields, strconv.Itoa(*u.UserCode))
 	}
 	u.Searchable = strings.ToLower(strings.Join(fields, " "))
+}
+
+// DetailsUpdate is a change to the details of a user. Fields that are nil are
+// left as they are. Trim them first. The username can't be changed.
+type DetailsUpdate struct {
+	FirstName *string
+	LastName  *string
+
+	// Blank removes the alias
+	Alias *string
+}
+
+// GetProblems checks that the fields that will be changed are within their
+// bounds. Nil if there are no problems.
+func (d *DetailsUpdate) GetProblems(cfg *config.ServerConfig) *genutil.ProblemList {
+	problems := genutil.ProblemList{}
+	check := func(field string, value *string, maxLen, minLen int, required bool) {
+		if value == nil {
+			return
+		}
+		if prb := util.GetNormalFieldStrRangeProblem(field, *value, maxLen, minLen, required); prb != nil {
+			problems.Problems = append(problems.Problems, prb)
+		}
+	}
+	check("first_name", d.FirstName, cfg.FirstNameMaxLen, cfg.FirstNameMinLen, true)
+	check("last_name", d.LastName, cfg.LastNameMaxLen, cfg.LastNameMinLen, true)
+	check("alias", d.Alias, cfg.AliasMaxLen, cfg.AliasMinLen, false)
+
+	if len(problems.Problems) == 0 {
+		return nil
+	}
+	return &problems
+}
+
+// FindSession finds the session with this token.
+//
+// # Parameters
+//
+//   - hashedSessionToken:
+//
+// # Returns
+//
+//   - *Session: Nil if the user doesn't have it. May be expired, see Session.IsExpired.
+func (u *DBUser) FindSession(hashedSessionToken string) *Session {
+	for i := range u.Sessions {
+		if u.Sessions[i].HashedSessionToken == hashedSessionToken {
+			return &u.Sessions[i]
+		}
+	}
+	return nil
+}
+
+// IsExpired is if the session can't be used anymore
+func (s *Session) IsExpired() bool {
+	return s.Expiration <= time.Now().Unix()
+}
+
+// IsAdmin is if the user has the ADMIN privileges, no matter their state. Use
+// HasPrivileges to check if they are allowed to do something.
+func (u *DBUser) IsAdmin() bool {
+	return u.Privileges != nil && *u.Privileges == genuser.Privileges_ADMIN
+}
+
+// HasPrivileges is if the user is active and has at least these privileges, for
+// example a DOCTOR also has the privileges of STAFF.
+func (u *DBUser) HasPrivileges(minimum genuser.Privileges) bool {
+	// Relies on the privileges being in order in the proto file
+	return u.State == genuser.State_ACTIVE && u.Privileges != nil && *u.Privileges >= minimum
+}
+
+// ToProto converts the user to what we send to clients. Leaves out the password
+// hash and the sessions. Users without privileges get NONE.
+func (u *DBUser) ToProto() *genuser.User {
+	converted := &genuser.User{
+		Uuid:       u.UUID.String(),
+		Username:   u.Username,
+		FirstName:  u.FirstName,
+		LastName:   u.LastName,
+		Alias:      u.Alias,
+		Privileges: genuser.Privileges_NONE,
+		State:      u.State,
+	}
+	if u.UserCode != nil {
+		converted.UserCode = new(int32(*u.UserCode))
+	}
+	if u.Privileges != nil {
+		converted.Privileges = *u.Privileges
+	}
+	return converted
+}
+
+// ToProto converts the session to what we send to clients. Leaves out the hash
+// of the session token.
+func (s *Session) ToProto() *genauth.Session {
+	return &genauth.Session{
+		Uuid:       s.UUID.String(),
+		Expiration: s.Expiration,
+		Device:     s.DeviceName,
+	}
 }
 
 // ApplyIndexes creates the indexes on the users collection. Does nothing if

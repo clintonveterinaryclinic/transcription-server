@@ -5,11 +5,14 @@ import (
 	"strings"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
+	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/clintonveterinaryclinic/transcription-server/src/util"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
@@ -152,26 +155,102 @@ func getUniquenessProblems(ctx context.Context, db *mongo.Database, dbUser *user
 	return &problems
 }
 
-// SvcSearchUsers searches all users, no matter their state. Active users come
-// first, then the ones waiting for approval, then deleted ones. Returns at most
-// UserSearchMaxResults users.
+// SvcSearchForUser searches for users. Needs at least STAFF privileges. Admins
+// can find users in every state, everyone else only finds active users. Returns
+// at most UserSearchMaxResults users.
 //
 // # Parameters
 //
 //   - ctx: Context of the request
 //   - db: DB Client
-//   - query: What to search for, see repository.SearchUsers. Blank matches every user.
+//   - dbUser: The user who made the request
+//   - req: Search request from the client. A blank query matches every user, see repository.SearchUsers.
 //
 // # Returns
 //
-//   - []user.DBUser: List of users that match the search. Empty if no matches. HashedPassword is always blank.
-//   - *genutil.Problem: Problem that is safe to send to the client. Nil if there were no problems.
-func SvcSearchUsers(ctx context.Context, db *mongo.Database, query string) ([]user.DBUser, *genutil.Problem) {
-	// Also the order of the results
-	states := []genuser.State{
-		genuser.State_ACTIVE,
-		genuser.State_PENDING_APPROVAL,
-		genuser.State_DELETED,
+//   - *genuser.SearchForUserResponse: Users that match the search. Nil if there was an error.
+//   - error: gRPC error that is safe to send to the client. PermissionDenied if the user isn't allowed to search.
+func SvcSearchForUser(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, req *genuser.SearchForUserRequest) (*genuser.SearchForUserResponse, error) {
+	if !dbUser.HasPrivileges(genuser.Privileges_STAFF) {
+		log.Warn("User %s isn't allowed to search for users", dbUser.Username)
+		return nil, status.Error(codes.PermissionDenied, "You are not allowed to search for users")
 	}
-	return repository.SearchUsers(ctx, db, query, config.GetServerConfig().UserSearchMaxResults, states)
+
+	// Also the order of the results
+	states := []genuser.State{genuser.State_ACTIVE}
+	if dbUser.HasPrivileges(genuser.Privileges_ADMIN) {
+		states = append(states,
+			genuser.State_PENDING_APPROVAL,
+			genuser.State_DISABLED,
+			genuser.State_DELETED,
+		)
+	}
+
+	found, problem := repository.SearchUsers(ctx, db, req.GetQuery(), config.GetServerConfig().UserSearchMaxResults, states)
+	if problem != nil {
+		return nil, status.Error(codes.Unavailable, problem.GetMessage())
+	}
+
+	response := &genuser.SearchForUserResponse{}
+	for _, match := range found {
+		response.Users = append(response.Users, match.ToProto())
+	}
+	return response, nil
+}
+
+// SvcUpdateMyDetails changes the details of the user who made the request. Only
+// changes the fields that are in the request.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user who made the request
+//   - req: Update request from the client. A blank alias removes it.
+//
+// # Returns
+//
+//   - *genuser.UpdateMyDetailsResponse: The user after the change, or all the problems that are safe to send to the client. Never nil.
+func SvcUpdateMyDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, req *genuser.UpdateMyDetailsRequest) *genuser.UpdateMyDetailsResponse {
+	updated, problems := updateDetails(ctx, db, userUUID, req.FirstName, req.LastName, req.Alias)
+	if problems != nil {
+		return &genuser.UpdateMyDetailsResponse{
+			Result: &genuser.UpdateMyDetailsResponse_Problems{Problems: problems},
+		}
+	}
+	return &genuser.UpdateMyDetailsResponse{
+		Result: &genuser.UpdateMyDetailsResponse_User{User: updated.ToProto()},
+	}
+}
+
+// updateDetails validates and saves the details of a user. Fields that are nil
+// are left as they are, and a blank alias removes it.
+//
+// # Returns
+//
+//   - *user.DBUser: The user after the change. Nil if there were problems.
+//   - *genutil.ProblemList: Problems that are safe to send to the client. Nil if the user was changed.
+func updateDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, firstName, lastName, alias *string) (*user.DBUser, *genutil.ProblemList) {
+	update := user.DetailsUpdate{
+		FirstName: trimOptional(firstName),
+		LastName:  trimOptional(lastName),
+		Alias:     trimOptional(alias),
+	}
+	if problems := update.GetProblems(config.GetServerConfig()); problems != nil {
+		return nil, problems
+	}
+
+	updated, problem := repository.UpdateUserDetails(ctx, db, userUUID, update)
+	if problem != nil {
+		return nil, util.ProblemToProblemList(problem)
+	}
+	return updated, nil
+}
+
+// trimOptional trims the spaces from a string, or returns nil if there is none
+func trimOptional(str *string) *string {
+	if str == nil {
+		return nil
+	}
+	return new(strings.TrimSpace(*str))
 }

@@ -1,5 +1,20 @@
 # Transcription Server
-Server for interacting with users and coordinating recordings and transcriptions.
+Server for interacting with users and coordinating recordings and transcriptions. Written in Go, using gRPC and MongoDB.
+
+Users, logging in, and sessions are done. Recordings and transcriptions aren't written yet.
+
+- [Getting started](#getting-started)
+- [Project layout](#project-layout)
+- [Requests](#requests)
+- [Users](#users)
+- [Sessions](#sessions)
+- [Streams](#streams)
+- [Errors](#errors)
+- [Database](#database)
+- [Configuration](#configuration)
+- [Tests](#tests)
+- [Adding a request](#adding-a-request)
+- [Known limitations](#known-limitations)
 
 ## Getting started
 ```
@@ -7,4 +22,175 @@ git clone --recurse-submodules https://github.com/clintonveterinaryclinic/transc
 ```
 Open it in its dev container, start the databases with `docker compose up -d --wait` from `local-dev`, then press F5.
 
-Shared protos, env files, Bruno requests and the compose stack are in the `local-dev` submodule. See its README for ports and how to change them.
+Shared protos, env files, Bruno requests and the compose stack are in the `local-dev` submodule. See [its README](local-dev/README.md) for ports, how to regenerate the Go code from the protos, and how to use Bruno.
+
+### Making the first admin
+New users have to be approved by an admin, so the first admin has to be made in the database. Register a user, then open a database shell from `local-dev`:
+```
+docker compose exec mongodb bash -c 'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin transcription'
+```
+And run this with their username, in lowercase:
+```js
+db.users.updateOne({ username: "<username>" }, { $set: { state: "ACTIVE", privileges: "ADMIN" } })
+```
+
+## Project layout
+| Path | Purpose |
+| --- | --- |
+| `main.go` | Connects everything and starts the server |
+| `src/config` | Loads the environment variables |
+| `src/grpc` | One package per gRPC service, and the interceptors |
+| `src/service` | What each request does: validation, permissions, and making the response |
+| `src/repository` | Every database query |
+| `src/model` | What is stored in the database, and how types like enums are stored |
+| `src/mongowrap` | Connects to MongoDB |
+| `src/util` | Passwords, random strings, and input validation |
+| `src/log` | Logging |
+| `src/generated` | Generated from the protos. Not committed, don't edit it. |
+
+A request goes through the interceptors, then `grpc`, `service`, and `repository`.
+
+## Requests
+| Service | Request | Who can use it | What it does |
+| --- | --- | --- | --- |
+| `Version` | `GetVersion` | Everyone | Version of the server |
+| `NoAuth` | `Register` | Everyone | Makes an account, which has to be approved by an admin |
+| | `Login` | Everyone | Logs in with a username or user code, and returns a session token |
+| `Auth` | `WatchSessions` | Logged in | Streams your sessions |
+| | `GetThisSession` | Logged in | The session this request was made with |
+| | `LogoutHere` | Logged in | Ends this session |
+| | `LogoutSomewhere` | Logged in | Ends one of your sessions by its UUID |
+| | `LogoutEverywhere` | Logged in | Ends all of your sessions |
+| `UserService` | `WatchMyDetails` | Logged in | Streams your details |
+| | `UpdateMyDetails` | Logged in | Changes your first name, last name, or alias |
+| | `SearchForUser` | `STAFF` and up | Finds active users. Admins find users in every state. |
+| `UserAdmin` | `SearchForUser` | `ADMIN` | Finds users in every state |
+| | `UpdateUser` | `ADMIN` | Changes the first name, last name, or alias of a user |
+| | `ChangeUserPassword` | `ADMIN` | Changes a password, and logs the user out everywhere |
+| | `UpdateUserState` | `ADMIN` | Approves, disables, or deletes a user, and logs them out everywhere |
+| | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
+
+`WatchSessions` and `WatchMyDetails` are server streams, everything else is unary. All of them have a request in Bruno.
+
+Update requests only change the fields that are sent. Sending a blank alias removes it.
+
+## Users
+**Username:** Unique, and can't be changed. Saved trimmed and in lowercase, so logging in isn't case sensitive.
+
+**User code:** Optional number that can be used to log in instead of the username. Also unique.
+
+**Password:** Only letters, numbers, and special characters, without spaces. Saved as a bcrypt hash.
+
+**State:** Only `ACTIVE` users can log in. The others are `PENDING_APPROVAL`, which new users start in, `DISABLED`, and `DELETED`. Deleted users stay in the database.
+
+**Privileges:** From lowest to highest: `NONE`, `GUEST`, `STAFF`, `DOCTOR`, `ADMIN`. A user also has everything the lower ones can do. That's checked by comparing their numbers in the proto, so keep them in order.
+
+### Admins are protected
+These can only be done in the database itself, even by other admins:
+- Changing the password of an admin
+- Lowering the privileges of an admin
+- Changing the state of an admin to anything other than `ACTIVE` or `DISABLED`
+
+### Searching
+A search matches users that have every word somewhere in their username, first name, last name, alias, or user code. The order of the words and the case don't matter. A blank search matches everyone. Results are sorted by state, then first name, then UUID.
+
+These fields are saved together in `searchable`. If you change one of them in the database, change `searchable` too.
+
+## Sessions
+Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
+
+- Only a SHA-256 hash of the token is saved, so the token can't be read from the database.
+- Sessions are saved inside their user. That way, checking the session limit and adding the session is one atomic update.
+- A user can have `MAX_SESSIONS` sessions. After that, they have to log out somewhere before they can log in again.
+- An expired session can't be used, even if it's still in the database. They are removed when the user logs in, and while they have a `WatchSessions` stream open.
+- If the password or state changes while someone is logging in, they don't get a session.
+
+### Interceptors
+These run before every request, in this order. If one refuses, the request stops there.
+1. **Session:** Finds the user from their token. Handlers can get them with `grpcimpl.GetAuthInfo(ctx)`.
+2. **Admin:** Checks that the user is an admin, only for `UserAdmin`.
+3. **Stream limit:** Checks that there aren't too many open streams, only for streams.
+
+New requests need a session by default. The exceptions are in `isPublic` in `src/grpc/interceptor.go`.
+
+## Streams
+`WatchSessions` and `WatchMyDetails` send the current state right away, then again every time it changes. They use a MongoDB change stream that only gets changes to that user, which is why MongoDB has to be a replica set.
+
+- **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
+- **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
+- **Order of sessions:** The ones that expire first are at the top, then sorted by UUID.
+- **Limit:** All users together can have `MAX_OPEN_STREAMS` open. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
+
+## Errors
+Most problems are sent in the response as a `Problem`, with a type, a message that can be shown to the user, and the field it's about if there is one. Invalid fields are all returned at once. If the type is `SERVER_ERROR`, then something is wrong on our side, usually the database.
+
+Requests that are refused, streams that end, and searches that fail return a gRPC status instead:
+| Status | Meaning |
+| --- | --- |
+| `Unauthenticated` | The session token is missing, wrong, or expired. Log in again. |
+| `PermissionDenied` | The user doesn't have the privileges for this |
+| `ResourceExhausted` | Too many open streams |
+| `Unavailable` | The database had a problem. The session may still be valid, so try again later. |
+
+Database errors are only logged, and never sent to the client.
+
+## Database
+Everything is in the `users` collection. Its indexes are made when the server starts.
+
+- Enums are saved as their name, like `"DOCTOR"`, and UUIDs as binary. `src/model/registry.go` does the conversion, so use the Go types in queries, not strings.
+- Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session.
+
+## Configuration
+Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`. The ones for development are in `local-dev/env`.
+
+| Variable | Development | Purpose |
+| --- | --- | --- |
+| `SERVER_GRPC_PORT` | 50051 | Port to listen on |
+| `SERVER_GRPC_IP` | | IP to listen on. All of them if it isn't set. |
+| `MONGO_REPLICA_URIS` | mongodb:27017 | Comma separated `host:port` list |
+| `MONGO_REPLICA_SET` | rs0 | Name of the replica set |
+| `MONGO_DB` | transcription | Name of the database |
+| `MONGO_INITDB_ROOT_USERNAME` | See `db.env` | Username for MongoDB |
+| `MONGO_INITDB_ROOT_PASSWORD` | See `db.env` | Password for MongoDB |
+| `MONGO_PING_TIMEOUT_SECONDS` | 10 | How long to wait for MongoDB when starting |
+| `SERVER_PASSWORD_COST` | 10 | bcrypt cost, 4 to 32. Each step takes twice as long. |
+| `USERNAME_MIN_LEN`, `USERNAME_MAX_LEN` | 3, 32 | Length of usernames |
+| `FIRSTNAME_MIN_LEN`, `FIRSTNAME_MAX_LEN` | 1, 32 | Length of first names |
+| `LASTNAME_MIN_LEN`, `LASTNAME_MAX_LEN` | 1, 32 | Length of last names |
+| `ALIAS_MIN_LEN`, `ALIAS_MAX_LEN` | 1, 32 | Length of aliases |
+| `PASSWORD_MIN_LEN`, `PASSWORD_MAX_LEN` | 8, 32 | Length of passwords. bcrypt can't do more than 72. |
+| `USER_CODE_MIN`, `USER_CODE_MAX` | 1, 9999 | Range of user codes |
+| `USER_SEARCH_MAX_RESULTS` | 50 | Max number of users a search returns |
+| `MAX_SESSIONS` | 5 | Max number of sessions per user |
+| `SESSION_TOKEN_LEN` | 32 | Length of session tokens |
+| `SESSION_LENGTH_SECONDS` | 604800 | How long a session lasts, 7 days |
+| `WATCH_SESSIONS_POLLING_PERIOD_S` | 1 | How often `WatchSessions` removes expired sessions |
+| `MAX_OPEN_STREAMS` | 500 | Max number of open streams, from all users together |
+
+## Tests
+Run these in a dev container terminal, with the databases started:
+```
+set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
+go test ./src/...
+```
+The repository tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+
+There are no tests for logging in, the handlers, or the session and admin interceptors yet.
+
+## Adding a request
+1. Add it to a proto in `local-dev/proto`, and run `apply` to regenerate the Go code.
+2. Add the query to `src/repository`, the logic to `src/service`, and the handler to `src/grpc`.
+3. If it's a new service, register it in `main.go`.
+4. Add a request to `local-dev/bruno`.
+5. Update the table in [Requests](#requests).
+
+Requests need a session unless you add them to `isPublic`. Only `UserAdmin` checks for admins by itself. Anywhere else, use `HasPrivileges` in the service function.
+
+`local-dev` is its own repo, so commit and push the changes there too.
+
+## Known limitations
+- Nothing limits how often someone can try to log in.
+- Disabled and deleted users are told that their account hasn't been approved yet when they log in.
+- The last admin can disable themselves. That can only be undone in the database.
+- One user can use up all the open streams. There is no limit per user.
+- The user code can't be changed after registering, except in the database.

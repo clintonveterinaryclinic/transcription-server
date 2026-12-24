@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"iter"
 	"regexp"
 	"strings"
 	"time"
@@ -181,6 +182,317 @@ func GetAllUsersInState(ctx context.Context, db *mongo.Database, states []genuse
 	return users, nil
 }
 
+// WatchUser gets a user, and then again every time anything about them changes.
+// Use it with range. It blocks until the next change, and stops when the context
+// is canceled, when there is a problem, or when you break out of the loop.
+//
+// # Parameters
+//
+//   - ctx: Context of the request. Cancel it to stop watching.
+//   - db: DB Client
+//   - userUUID: UUID of the user to watch
+//
+// # Returns
+//
+//   - iter.Seq2[*user.DBUser, *genutil.Problem]: The user as they are now. Nil if they don't exist (anymore). If there is a problem, then it's the last thing you get.
+func WatchUser(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) iter.Seq2[*user.DBUser, *genutil.Problem] {
+	return func(yield func(*user.DBUser, *genutil.Problem) bool) {
+		// Only changes to this user. An update only has the fields that changed,
+		// UpdateLookup adds the whole user.
+		pipeline := mongo.Pipeline{{{Key: "$match", Value: bson.M{"documentKey._id": userUUID}}}}
+		stream, err := db.Collection(user.Collection).Watch(ctx, pipeline,
+			options.ChangeStream().SetFullDocument(options.UpdateLookup))
+		if err != nil {
+			if ctx.Err() == nil {
+				yield(nil, makeWatchProblem(userUUID, err))
+			}
+			return
+		}
+		// The context may be canceled by now, but the stream still has to be closed
+		defer stream.Close(context.WithoutCancel(ctx))
+
+		// Read the user after the stream was opened, so we can't miss a change
+		// that happens in between
+		current, problem := FindUserByUUID(ctx, db, userUUID)
+		if ctx.Err() != nil || !yield(current, problem) || problem != nil {
+			return
+		}
+
+		for stream.Next(ctx) {
+			var event struct {
+				FullDocument *user.DBUser `bson:"fullDocument"`
+			}
+			if err := stream.Decode(&event); err != nil {
+				yield(nil, makeWatchProblem(userUUID, err))
+				return
+			}
+			if !yield(event.FullDocument, nil) {
+				return
+			}
+		}
+		if ctx.Err() == nil {
+			yield(nil, makeWatchProblem(userUUID, stream.Err()))
+		}
+	}
+}
+
+func makeWatchProblem(userUUID uuid.UUID, err error) *genutil.Problem {
+	// Only log the details, clients shouldn't see database errors
+	log.Error("Unable to watch user %s:", userUUID)
+	log.Error("%v", err)
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_SERVER_ERROR,
+		Message:     "Unable to watch for changes. Try again later.",
+	}
+}
+
+// Times to try updating a user who is being changed by other requests
+const updateDetailsTries = 5
+
+// UpdateUserDetails changes the details of a user. Only writes the fields that
+// are set in the update, and the searchable field that is made from them.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user to change
+//   - update: The fields to change. Not validated, see DetailsUpdate.GetProblems.
+//
+// # Returns
+//
+//   - *user.DBUser: The user after the change. Nil if there was a problem.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if the user was changed.
+func UpdateUserDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, update user.DetailsUpdate) (*user.DBUser, *genutil.Problem) {
+	for range updateDetailsTries {
+		current, problem := FindUserByUUID(ctx, db, userUUID)
+		if problem != nil {
+			return nil, problem
+		}
+		if current == nil {
+			return nil, makeUserNotFoundProblem()
+		}
+
+		// Searchable is made from all of these, so only update the user if none
+		// of them changed since we read them. Otherwise it could be outdated.
+		filter := bson.M{
+			"_id":        userUUID,
+			"username":   current.Username,
+			"first_name": current.FirstName,
+			"last_name":  current.LastName,
+			"alias":      current.Alias,
+			"user_code":  current.UserCode,
+		}
+
+		changes := bson.M{}
+		if update.FirstName != nil {
+			current.FirstName = *update.FirstName
+			changes["first_name"] = current.FirstName
+		}
+		if update.LastName != nil {
+			current.LastName = *update.LastName
+			changes["last_name"] = current.LastName
+		}
+		if update.Alias != nil {
+			current.Alias = update.Alias
+			if *update.Alias == "" {
+				current.Alias = nil
+			}
+			changes["alias"] = current.Alias
+		}
+		if len(changes) == 0 {
+			return current, nil
+		}
+		current.UpdateSearchable()
+		changes["searchable"] = current.Searchable
+
+		var updated user.DBUser
+		err := db.Collection(user.Collection).FindOneAndUpdate(ctx, filter, bson.M{"$set": changes},
+			options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&updated)
+		if err == nil {
+			return &updated, nil
+		}
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			// Another request changed the user, try again with the new details
+			continue
+		}
+		// Only log the details, clients shouldn't see database errors
+		log.Error("Unable to update user %s:", userUUID)
+		log.Error("%v", err)
+		return nil, makeUpdateUserProblem()
+	}
+
+	log.Error("Unable to update user %s, other requests kept changing them", userUUID)
+	return nil, makeUpdateUserProblem()
+}
+
+func makeUpdateUserProblem() *genutil.Problem {
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_SERVER_ERROR,
+		Message:     "Unable to update user. Try again later.",
+	}
+}
+
+func makeUserNotFoundProblem() *genutil.Problem {
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_NOT_FOUND,
+		Message:     "User not found",
+	}
+}
+
+// UpdateUserState changes the state of a user, and removes all of their sessions.
+// An admin can only be ACTIVE or DISABLED, anything else can only be done in the
+// database itself.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user to change
+//   - expected: The state the user should be in now. They aren't changed if they are in another one.
+//   - state: The new state
+//
+// # Returns
+//
+//   - *user.DBUser: The user after the change. Nil if there was a problem.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if the user was changed.
+func UpdateUserState(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, expected, state genuser.State) (*user.DBUser, *genutil.Problem) {
+	allowedForAdmins := state == genuser.State_ACTIVE || state == genuser.State_DISABLED
+
+	filter := bson.M{"_id": userUUID, "state": expected}
+	if !allowedForAdmins {
+		filter["privileges"] = bson.M{"$ne": genuser.Privileges_ADMIN}
+	}
+	updated, problem := setUserFields(ctx, db, filter, bson.M{"state": state, "sessions": bson.A{}})
+	if problem != nil || updated != nil {
+		return updated, problem
+	}
+
+	// Find out why nothing matched
+	current, problem := FindUserByUUID(ctx, db, userUUID)
+	if problem != nil {
+		return nil, problem
+	}
+	if current == nil {
+		return nil, makeUserNotFoundProblem()
+	}
+	if !allowedForAdmins && current.IsAdmin() {
+		return nil, &genutil.Problem{
+			ProblemType: genutil.ProblemType_UNAVAILABLE,
+			Message:     "An admin can only be active or disabled",
+			Field:       new("state"),
+		}
+	}
+	log.Warn("User %s is %s instead of %s, so their state wasn't changed", userUUID, current.State, expected)
+	return nil, &genutil.Problem{
+		ProblemType: genutil.ProblemType_UNAVAILABLE,
+		Message:     "The state of this user was just changed by someone else. Check it and try again.",
+		Field:       new("state"),
+	}
+}
+
+// UpdateUserPrivileges changes the privileges of a user. The privileges of an
+// admin can't be lowered, that can only be done in the database itself.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user to change
+//   - privileges: The new privileges
+//
+// # Returns
+//
+//   - *user.DBUser: The user after the change. Nil if there was a problem.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if the user was changed.
+func UpdateUserPrivileges(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, privileges genuser.Privileges) (*user.DBUser, *genutil.Problem) {
+	filter := bson.M{"_id": userUUID}
+	if privileges != genuser.Privileges_ADMIN {
+		filter["privileges"] = bson.M{"$ne": genuser.Privileges_ADMIN}
+	}
+	updated, problem := setUserFields(ctx, db, filter, bson.M{"privileges": privileges})
+	if problem != nil || updated != nil {
+		return updated, problem
+	}
+
+	// Find out why nothing matched
+	current, problem := FindUserByUUID(ctx, db, userUUID)
+	if problem != nil {
+		return nil, problem
+	}
+	if current == nil {
+		return nil, makeUserNotFoundProblem()
+	}
+	return nil, &genutil.Problem{
+		ProblemType: genutil.ProblemType_UNAVAILABLE,
+		Message:     "The privileges of an admin can't be lowered here",
+		Field:       new("privileges"),
+	}
+}
+
+// setUserFields sets fields of the user that matches the filter, and returns the
+// user after the change. Both are nil if nobody matched. Doesn't update the
+// searchable field, so don't set any that it is made from.
+func setUserFields(ctx context.Context, db *mongo.Database, filter, fields bson.M) (*user.DBUser, *genutil.Problem) {
+	var updated user.DBUser
+	err := db.Collection(user.Collection).FindOneAndUpdate(ctx, filter, bson.M{"$set": fields},
+		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&updated)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		// Only log the details, clients shouldn't see database errors
+		log.Error("Unable to update user %v:", filter["_id"])
+		log.Error("%v", err)
+		return nil, makeUpdateUserProblem()
+	}
+	return &updated, nil
+}
+
+// ChangeUserPassword changes the password of a user and removes all of their
+// sessions. Refuses to change the password of an admin, that can only be done
+// in the database itself.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user to change
+//   - hashedPassword: Hash of the new password
+//
+// # Returns
+//
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if the password was changed.
+func ChangeUserPassword(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, hashedPassword string) *genutil.Problem {
+	// Checked in the filter so a user who becomes an admin right now is safe too
+	filter := bson.M{"_id": userUUID, "privileges": bson.M{"$ne": genuser.Privileges_ADMIN}}
+	update := bson.M{"$set": bson.M{"hashed_password": hashedPassword, "sessions": bson.A{}}}
+
+	result, err := db.Collection(user.Collection).UpdateOne(ctx, filter, update)
+	if err != nil {
+		// Only log the details, clients shouldn't see database errors
+		log.Error("Unable to change the password of user %s:", userUUID)
+		log.Error("%v", err)
+		return makeUpdateUserProblem()
+	}
+	if result.MatchedCount > 0 {
+		return nil
+	}
+
+	// Find out why nothing matched
+	dbUser, problem := FindUserByUUID(ctx, db, userUUID)
+	if problem != nil {
+		return problem
+	}
+	if dbUser == nil {
+		return makeUserNotFoundProblem()
+	}
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_UNAVAILABLE,
+		Message:     "The password of an admin can't be changed here",
+	}
+}
+
 // SearchUsers finds the users whose searchable field contains every word of the
 // search, in any order and ignoring case. Words can match in the middle of
 // another word, so "than" finds jonathan.
@@ -198,7 +510,7 @@ func GetAllUsersInState(ctx context.Context, db *mongo.Database, states []genuse
 //
 // # Returns
 //
-//   - []user.DBUser: List of users that match the search. Empty if no matches. HashedPassword is always blank, so don't save these users back to the database.
+//   - []user.DBUser: List of users that match the search. Empty if no matches. HashedPassword and Sessions are always empty, so don't save these users back to the database.
 //   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
 func SearchUsers(ctx context.Context, db *mongo.Database, search string, limit int64, states []genuser.State) ([]user.DBUser, *genutil.Problem) {
 	if len(states) == 0 || limit <= 0 {
@@ -222,7 +534,7 @@ func SearchUsers(ctx context.Context, db *mongo.Database, search string, limit i
 		{{Key: "$set", Value: bson.D{{Key: "state_order", Value: bson.D{{Key: "$indexOfArray", Value: bson.A{states, "$state"}}}}}}},
 		{{Key: "$sort", Value: bson.D{{Key: "state_order", Value: 1}, {Key: "first_name", Value: 1}, {Key: "_id", Value: 1}}}},
 		{{Key: "$limit", Value: limit}},
-		{{Key: "$unset", Value: bson.A{"state_order", "hashed_password"}}},
+		{{Key: "$unset", Value: bson.A{"state_order", "hashed_password", "sessions"}}},
 	}
 
 	var users []user.DBUser
@@ -254,18 +566,20 @@ func SearchUsers(ctx context.Context, db *mongo.Database, search string, limit i
 //   - ctx: Context of the request
 //   - db: DB Client
 //   - userUUID: UUID of the user who is logging in. Check that they exist and are active first, otherwise the problem will say they have too many sessions.
+//   - hashedPassword: The hash that the user's password was checked against. The session isn't added if the password has been changed since.
 //   - session: The session to add
 //
 // # Returns
 //
 //   - *genutil.Problem: Pointer to a potential problem that came up. Nil if the session was added.
-func AddSession(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, session user.Session) *genutil.Problem {
+func AddSession(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, hashedPassword string, session user.Session) *genutil.Problem {
 	// Only matches if there is room for another session
 	sessionCount := bson.M{"$size": bson.M{"$ifNull": bson.A{"$sessions", bson.A{}}}}
 	filter := bson.M{
-		"_id":   userUUID,
-		"state": genuser.State_ACTIVE,
-		"$expr": bson.M{"$lt": bson.A{sessionCount, config.GetServerConfig().MaxSessions}},
+		"_id":             userUUID,
+		"state":           genuser.State_ACTIVE,
+		"hashed_password": hashedPassword,
+		"$expr":           bson.M{"$lt": bson.A{sessionCount, config.GetServerConfig().MaxSessions}},
 	}
 	update := bson.M{"$push": bson.M{"sessions": session}}
 
@@ -344,6 +658,89 @@ func ClearExpiredSessionsByUsername(ctx context.Context, db *mongo.Database, use
 		}
 	}
 	return nil
+}
+
+// RemoveSessionByHashedToken removes the session with this token from a user.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user the session belongs to
+//   - hashedSessionToken: Hash of the session token, see util.QuickInsecureHash
+//
+// # Returns
+//
+//   - bool: If the session was removed. False if the user doesn't have it.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func RemoveSessionByHashedToken(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, hashedSessionToken string) (bool, *genutil.Problem) {
+	return removeSession(ctx, db, userUUID, bson.M{"hashed_session_token": hashedSessionToken})
+}
+
+// RemoveSessionByUUID removes the session with this UUID from a user.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user the session belongs to
+//   - sessionUUID: UUID of the session
+//
+// # Returns
+//
+//   - bool: If the session was removed. False if the user doesn't have it, even if another user does.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func RemoveSessionByUUID(ctx context.Context, db *mongo.Database, userUUID, sessionUUID uuid.UUID) (bool, *genutil.Problem) {
+	return removeSession(ctx, db, userUUID, bson.M{"session_uuid": sessionUUID})
+}
+
+// removeSession removes the sessions that match from a user. See
+// RemoveSessionByHashedToken and RemoveSessionByUUID.
+func removeSession(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, match bson.M) (bool, *genutil.Problem) {
+	filter := bson.M{
+		"_id":      userUUID,
+		"sessions": bson.M{"$elemMatch": match},
+	}
+	update := bson.M{"$pull": bson.M{"sessions": match}}
+
+	result, err := db.Collection(user.Collection).UpdateOne(ctx, filter, update)
+	if err != nil {
+		return false, makeLogoutProblem(userUUID, err)
+	}
+	return result.MatchedCount > 0, nil
+}
+
+// RemoveAllSessions removes every session of a user.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user
+//
+// # Returns
+//
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func RemoveAllSessions(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) *genutil.Problem {
+	filter := bson.M{"_id": userUUID}
+	update := bson.M{"$set": bson.M{"sessions": bson.A{}}}
+
+	_, err := db.Collection(user.Collection).UpdateOne(ctx, filter, update)
+	if err != nil {
+		return makeLogoutProblem(userUUID, err)
+	}
+	return nil
+}
+
+// makeLogoutProblem logs why we couldn't remove a session, and makes a problem
+// that is safe to send to the client
+func makeLogoutProblem(userUUID uuid.UUID, err error) *genutil.Problem {
+	log.Error("Unable to remove sessions of user %s:", userUUID)
+	log.Error("%v", err)
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_SERVER_ERROR,
+		Message:     "Unable to log out. Try again later.",
+	}
 }
 
 // FindUserByHashedSessionToken finds the active user that a session belongs to.

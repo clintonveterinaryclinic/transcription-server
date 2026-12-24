@@ -12,6 +12,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 )
 
+// Connections for everything that isn't a stream. The same as the driver's default.
+const requestConnections = 100
+
 // GetClient connects to MongoDB and checks that the primary is reachable.
 // Aborts the program if it isn't. The caller disconnects the client.
 //
@@ -33,6 +36,9 @@ func GetClient(config *config.ServerConfig, registry *bson.Registry) *mongo.Clie
 		SetHosts(config.MongoHosts).
 		SetReplicaSet(config.MongoReplicaSet).
 		SetRegistry(registry).
+		// A change stream keeps a connection busy the whole time it's open, so
+		// have enough that streams can't slow down the other requests
+		SetMaxPoolSize(uint64(config.MaxOpenStreams + requestConnections)).
 		SetAuth(options.Credential{
 			Username:   config.MongoUsername,
 			Password:   config.MongoPassword,

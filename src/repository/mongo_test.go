@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -370,7 +371,7 @@ func TestSessions(t *testing.T) {
 
 	t.Run("first session", func(t *testing.T) {
 		userUUID := addUser("first", genuser.State_ACTIVE, []user.Session{})
-		if problem := AddSession(t.Context(), db, userUUID, newSession("new", time.Hour)); problem != nil {
+		if problem := AddSession(t.Context(), db, userUUID, "not a real hash", newSession("new", time.Hour)); problem != nil {
 			t.Fatalf("unexpected problem: %v", problem)
 		}
 		if got := devices(userUUID); !slices.Equal(got, []string{"new"}) {
@@ -386,13 +387,13 @@ func TestSessions(t *testing.T) {
 		userUUID := addUser("expired", genuser.State_ACTIVE, sessions)
 		otherUUID := addUser("other", genuser.State_ACTIVE, []user.Session{newSession("expired", -time.Hour)})
 
-		if problem := AddSession(t.Context(), db, userUUID, newSession("new", time.Hour)); problem == nil {
+		if problem := AddSession(t.Context(), db, userUUID, "not a real hash", newSession("new", time.Hour)); problem == nil {
 			t.Error("session was added before clearing the expired ones")
 		}
 		if problem := ClearExpiredSessionsByUuid(t.Context(), db, userUUID); problem != nil {
 			t.Fatalf("unexpected problem: %v", problem)
 		}
-		if problem := AddSession(t.Context(), db, userUUID, newSession("new", time.Hour)); problem != nil {
+		if problem := AddSession(t.Context(), db, userUUID, "not a real hash", newSession("new", time.Hour)); problem != nil {
 			t.Fatalf("unexpected problem: %v", problem)
 		}
 		if got := devices(userUUID); !slices.Equal(got, []string{"active", "new"}) {
@@ -427,7 +428,7 @@ func TestSessions(t *testing.T) {
 		var wg sync.WaitGroup
 		for range maxSessions + 10 {
 			wg.Go(func() {
-				problem := AddSession(t.Context(), db, userUUID, newSession("device", time.Hour))
+				problem := AddSession(t.Context(), db, userUUID, "not a real hash", newSession("device", time.Hour))
 				if problem.GetProblemType() == genutil.ProblemType_UNAVAILABLE {
 					refused.Add(1)
 				} else if problem != nil {
@@ -442,9 +443,67 @@ func TestSessions(t *testing.T) {
 	})
 
 	t.Run("user isn't active", func(t *testing.T) {
-		userUUID := addUser("pending", genuser.State_PENDING_APPROVAL, []user.Session{})
-		if problem := AddSession(t.Context(), db, userUUID, newSession("new", time.Hour)); problem == nil {
+		for _, state := range []genuser.State{genuser.State_PENDING_APPROVAL, genuser.State_DISABLED, genuser.State_DELETED} {
+			userUUID := addUser(state.String(), state, []user.Session{})
+			if problem := AddSession(t.Context(), db, userUUID, "not a real hash", newSession("new", time.Hour)); problem == nil {
+				t.Errorf("%s: session was added", state)
+			}
+			if got := devices(userUUID); len(got) != 0 {
+				t.Errorf("%s: got %v", state, got)
+			}
+		}
+	})
+
+	t.Run("password changed while logging in", func(t *testing.T) {
+		userUUID := addUser("changed", genuser.State_ACTIVE, []user.Session{newSession("old", time.Hour)})
+		if problem := ChangeUserPassword(t.Context(), db, userUUID, "new hash"); problem != nil {
+			t.Fatalf("unexpected problem: %v", problem)
+		}
+		if problem := AddSession(t.Context(), db, userUUID, "not a real hash", newSession("new", time.Hour)); problem == nil {
 			t.Error("session was added")
+		}
+		if got := devices(userUUID); len(got) != 0 {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("remove sessions", func(t *testing.T) {
+		makeSessions := func(username string) []user.Session {
+			var sessions []user.Session
+			for _, device := range []string{"a", "b", "c", "d"} {
+				session := newSession(device, time.Hour)
+				session.HashedSessionToken = username + " " + device
+				sessions = append(sessions, session)
+			}
+			return sessions
+		}
+		sessions, otherSessions := makeSessions("leaving"), makeSessions("staying")
+		userUUID := addUser("leaving", genuser.State_ACTIVE, sessions)
+		otherUUID := addUser("staying", genuser.State_ACTIVE, otherSessions)
+
+		check := func(name string, removed bool, problem *genutil.Problem, wantRemoved bool, want ...string) {
+			t.Helper()
+			if problem != nil || removed != wantRemoved {
+				t.Errorf("%s: got %v, %v, want %v", name, removed, problem, wantRemoved)
+			}
+			if got := devices(userUUID); !slices.Equal(got, want) {
+				t.Errorf("%s: got %v, want %v", name, got, want)
+			}
+		}
+		removed, problem := RemoveSessionByHashedToken(t.Context(), db, userUUID, "leaving a")
+		check("by token", removed, problem, true, "b", "c", "d")
+		removed, problem = RemoveSessionByUUID(t.Context(), db, userUUID, sessions[2].UUID)
+		check("by uuid", removed, problem, true, "b", "d")
+		removed, problem = RemoveSessionByUUID(t.Context(), db, userUUID, sessions[2].UUID)
+		check("already removed", removed, problem, false, "b", "d")
+		removed, problem = RemoveSessionByHashedToken(t.Context(), db, userUUID, "staying a")
+		check("token of another user", removed, problem, false, "b", "d")
+		removed, problem = RemoveSessionByUUID(t.Context(), db, userUUID, otherSessions[0].UUID)
+		check("uuid of another user", removed, problem, false, "b", "d")
+		check("all", false, RemoveAllSessions(t.Context(), db, userUUID), false)
+
+		if got := devices(otherUUID); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
+			t.Errorf("another user was changed: %v", got)
 		}
 	})
 }
@@ -496,6 +555,226 @@ func TestFindUserByHashedSessionToken(t *testing.T) {
 	}
 }
 
+// TestUpdateUserDetails checks that only the given fields are changed, and that
+// the searchable field is always up to date
+//
+// # Parameters
+//
+//   - t:
+func TestUpdateUserDetails(t *testing.T) {
+	db := testDB(t)
+	userCode := 0
+	addUser := func(username string) user.DBUser {
+		userCode++
+		dbUser := newUser(username, genuser.State_ACTIVE)
+		dbUser.Alias = new("Al")
+		dbUser.UserCode = new(userCode)
+		dbUser.Privileges = new(genuser.Privileges_DOCTOR)
+		dbUser.Sessions = []user.Session{{UUID: uuid.New(), HashedSessionToken: username, Expiration: 1}}
+		dbUser.UpdateSearchable()
+		register(t, db, dbUser)
+		return dbUser
+	}
+
+	for _, test := range []struct {
+		name   string
+		update user.DetailsUpdate
+		change func(*user.DBUser)
+	}{
+		{"nothing", user.DetailsUpdate{}, func(u *user.DBUser) {}},
+		{"one field", user.DetailsUpdate{FirstName: new("Élodie")}, func(u *user.DBUser) { u.FirstName = "Élodie" }},
+		{"remove alias", user.DetailsUpdate{Alias: new("")}, func(u *user.DBUser) { u.Alias = nil }},
+		{"every field", user.DetailsUpdate{FirstName: new("A"), LastName: new("B"), Alias: new("C")}, func(u *user.DBUser) {
+			u.FirstName, u.LastName, u.Alias = "A", "B", new("C")
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			want := addUser(strings.ReplaceAll(test.name, " ", ""))
+			got, problem := UpdateUserDetails(t.Context(), db, want.UUID, test.update)
+			test.change(&want)
+			want.UpdateSearchable()
+			checkUser(t, got, problem, want)
+			saved, problem := FindUserByUUID(t.Context(), db, want.UUID)
+			checkUser(t, saved, problem, want)
+		})
+	}
+
+	t.Run("missing user", func(t *testing.T) {
+		if _, problem := UpdateUserDetails(t.Context(), db, uuid.New(), user.DetailsUpdate{LastName: new("A")}); problem.GetProblemType() != genutil.ProblemType_NOT_FOUND {
+			t.Errorf("got %v", problem)
+		}
+	})
+
+	t.Run("at once", func(t *testing.T) {
+		want := addUser("concurrent")
+		var wg sync.WaitGroup
+		for _, update := range []user.DetailsUpdate{{FirstName: new("X")}, {LastName: new("Y")}, {Alias: new("Z")}} {
+			wg.Go(func() {
+				if _, problem := UpdateUserDetails(t.Context(), db, want.UUID, update); problem != nil {
+					t.Errorf("unexpected problem: %v", problem)
+				}
+			})
+		}
+		wg.Wait()
+		want.FirstName, want.LastName, want.Alias = "X", "Y", new("Z")
+		want.UpdateSearchable()
+		saved, problem := FindUserByUUID(t.Context(), db, want.UUID)
+		checkUser(t, saved, problem, want)
+	})
+}
+
+// TestAdminUpdates checks changing the state, privileges and password of a user
+//
+// # Parameters
+//
+//   - t:
+func TestAdminUpdates(t *testing.T) {
+	db := testDB(t)
+	addUser := func(username string, privileges *genuser.Privileges) user.DBUser {
+		dbUser := newUser(username, genuser.State_ACTIVE)
+		dbUser.Privileges = privileges
+		dbUser.Sessions = []user.Session{{UUID: uuid.New(), HashedSessionToken: username, Expiration: 1}}
+		register(t, db, dbUser)
+		return dbUser
+	}
+	checkSaved := func(t *testing.T, want user.DBUser) {
+		t.Helper()
+		saved, problem := FindUserByUUID(t.Context(), db, want.UUID)
+		checkUser(t, saved, problem, want)
+	}
+
+	t.Run("state", func(t *testing.T) {
+		states := []genuser.State{genuser.State_PENDING_APPROVAL, genuser.State_DISABLED, genuser.State_DELETED, genuser.State_ACTIVE}
+		want := addUser("neo", nil)
+		for _, state := range states {
+			got, problem := UpdateUserState(t.Context(), db, want.UUID, want.State, state)
+			want.State, want.Sessions = state, []user.Session{}
+			checkUser(t, got, problem, want)
+			checkSaved(t, want)
+		}
+
+		// Someone else changed the state first
+		other := addUser("trinity", nil)
+		if _, problem := UpdateUserState(t.Context(), db, other.UUID, genuser.State_PENDING_APPROVAL, genuser.State_DISABLED); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE {
+			t.Errorf("unexpected state: got %v", problem)
+		}
+		checkSaved(t, other)
+	})
+
+	t.Run("state of an admin", func(t *testing.T) {
+		admin := addUser("morpheus", new(genuser.Privileges_ADMIN))
+		for _, state := range []genuser.State{genuser.State_PENDING_APPROVAL, genuser.State_DELETED} {
+			if _, problem := UpdateUserState(t.Context(), db, admin.UUID, admin.State, state); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE {
+				t.Errorf("%s: got %v", state, problem)
+			}
+			checkSaved(t, admin)
+		}
+		for _, state := range []genuser.State{genuser.State_DISABLED, genuser.State_ACTIVE} {
+			got, problem := UpdateUserState(t.Context(), db, admin.UUID, admin.State, state)
+			admin.State, admin.Sessions = state, []user.Session{}
+			checkUser(t, got, problem, admin)
+		}
+	})
+
+	t.Run("privileges", func(t *testing.T) {
+		want := addUser("tank", nil)
+		for _, privileges := range []genuser.Privileges{genuser.Privileges_DOCTOR, genuser.Privileges_NONE, genuser.Privileges_ADMIN, genuser.Privileges_ADMIN} {
+			got, problem := UpdateUserPrivileges(t.Context(), db, want.UUID, privileges)
+			want.Privileges = new(privileges)
+			checkUser(t, got, problem, want)
+			checkSaved(t, want)
+		}
+		// Now they are an admin
+		for _, privileges := range []genuser.Privileges{genuser.Privileges_NONE, genuser.Privileges_GUEST, genuser.Privileges_STAFF, genuser.Privileges_DOCTOR} {
+			if _, problem := UpdateUserPrivileges(t.Context(), db, want.UUID, privileges); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE {
+				t.Errorf("%s: got %v", privileges, problem)
+			}
+			checkSaved(t, want)
+		}
+	})
+
+	t.Run("password", func(t *testing.T) {
+		for _, want := range []user.DBUser{addUser("noprivileges", nil), addUser("doctor", new(genuser.Privileges_DOCTOR))} {
+			if problem := ChangeUserPassword(t.Context(), db, want.UUID, "new hash"); problem != nil {
+				t.Errorf("%s: unexpected problem: %v", want.Username, problem)
+			}
+			want.HashedPassword, want.Sessions = "new hash", []user.Session{}
+			checkSaved(t, want)
+		}
+
+		admin := addUser("admin", new(genuser.Privileges_ADMIN))
+		if problem := ChangeUserPassword(t.Context(), db, admin.UUID, "new hash"); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE {
+			t.Errorf("admin: got %v", problem)
+		}
+		checkSaved(t, admin)
+	})
+
+	t.Run("missing user", func(t *testing.T) {
+		_, state := UpdateUserState(t.Context(), db, uuid.New(), genuser.State_DISABLED, genuser.State_ACTIVE)
+		_, privileges := UpdateUserPrivileges(t.Context(), db, uuid.New(), genuser.Privileges_STAFF)
+		password := ChangeUserPassword(t.Context(), db, uuid.New(), "new hash")
+		for _, problem := range []*genutil.Problem{state, privileges, password} {
+			if problem.GetProblemType() != genutil.ProblemType_NOT_FOUND {
+				t.Errorf("got %v", problem)
+			}
+		}
+	})
+}
+
+// TestWatchUser checks that every change to the user is seen, and nothing else
+//
+// # Parameters
+//
+//   - t:
+func TestWatchUser(t *testing.T) {
+	db := testDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	want, other := newUser("neo", genuser.State_ACTIVE), newUser("trinity", genuser.State_ACTIVE)
+	register(t, db, want)
+	register(t, db, other)
+
+	// Every step makes the change that the next one should see
+	step := 0
+	for got, problem := range WatchUser(ctx, db, want.UUID) {
+		step++
+		if step < 4 {
+			checkUser(t, got, problem, want)
+		}
+		switch step {
+		case 1:
+			if _, problem := UpdateUserPrivileges(ctx, db, other.UUID, genuser.Privileges_STAFF); problem != nil {
+				t.Fatal(problem)
+			}
+			want.Privileges = new(genuser.Privileges_DOCTOR)
+			if _, problem := UpdateUserPrivileges(ctx, db, want.UUID, genuser.Privileges_DOCTOR); problem != nil {
+				t.Fatal(problem)
+			}
+		case 2:
+			session := user.Session{UUID: uuid.New(), HashedSessionToken: "token", Expiration: 1}
+			want.Sessions = []user.Session{session}
+			if _, err := db.Collection(user.Collection).UpdateOne(ctx, bson.M{"_id": want.UUID}, bson.M{"$set": bson.M{"sessions": want.Sessions}}); err != nil {
+				t.Fatal(err)
+			}
+		case 3:
+			if _, err := db.Collection(user.Collection).DeleteOne(ctx, bson.M{"_id": want.UUID}); err != nil {
+				t.Fatal(err)
+			}
+		case 4:
+			if got != nil || problem != nil {
+				t.Errorf("deleted user: got %v, %v", got, problem)
+			}
+			// Stops without a problem
+			cancel()
+		default:
+			t.Fatalf("got %v, %v after canceling", got, problem)
+		}
+	}
+	if step != 4 {
+		t.Errorf("stopped after %d steps, want 4", step)
+	}
+}
+
 // TestDatabaseErrors checks that every function returns a SERVER_ERROR when the
 // database fails, using a canceled context to make it fail
 //
@@ -512,10 +791,15 @@ func TestDatabaseErrors(t *testing.T) {
 	_, byUserCode := FindByUserCode(ctx, db, 1)
 	_, inState := GetAllUsersInState(ctx, db, []genuser.State{genuser.State_ACTIVE})
 	_, search := SearchUsers(ctx, db, "neo", 1, []genuser.State{genuser.State_ACTIVE})
-	session := AddSession(ctx, db, uuid.New(), user.Session{})
+	session := AddSession(ctx, db, uuid.New(), "", user.Session{})
 	clearedByUUID := ClearExpiredSessionsByUuid(ctx, db, uuid.New())
 	clearedByUsername := ClearExpiredSessionsByUsername(ctx, db, "neo")
 	_, bySession := FindUserByHashedSessionToken(ctx, db, "token")
+	_, updated := UpdateUserDetails(ctx, db, uuid.New(), user.DetailsUpdate{FirstName: new("A")})
+	_, updatedState := UpdateUserState(ctx, db, uuid.New(), genuser.State_DISABLED, genuser.State_ACTIVE)
+	_, updatedPrivileges := UpdateUserPrivileges(ctx, db, uuid.New(), genuser.Privileges_STAFF)
+	_, removedByToken := RemoveSessionByHashedToken(ctx, db, uuid.New(), "token")
+	_, removedByUUID := RemoveSessionByUUID(ctx, db, uuid.New(), uuid.New())
 	problems := map[string]*genutil.Problem{
 		"FindUserByUUID":                 byUUID,
 		"FindByUsername":                 byUsername,
@@ -526,6 +810,13 @@ func TestDatabaseErrors(t *testing.T) {
 		"ClearExpiredSessionsByUuid":     clearedByUUID,
 		"ClearExpiredSessionsByUsername": clearedByUsername,
 		"FindUserByHashedSessionToken":   bySession,
+		"UpdateUserDetails":              updated,
+		"UpdateUserState":                updatedState,
+		"UpdateUserPrivileges":           updatedPrivileges,
+		"ChangeUserPassword":             ChangeUserPassword(ctx, db, uuid.New(), "new hash"),
+		"RemoveSessionByHashedToken":     removedByToken,
+		"RemoveSessionByUUID":            removedByUUID,
+		"RemoveAllSessions":              RemoveAllSessions(ctx, db, uuid.New()),
 	}
 	if registered := RegisterUser(ctx, db, newUser("neo", genuser.State_ACTIVE)).GetProblems(); len(registered) == 1 {
 		problems["RegisterUser"] = registered[0]

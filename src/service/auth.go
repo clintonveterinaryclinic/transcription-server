@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
+	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
@@ -11,6 +12,7 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/clintonveterinaryclinic/transcription-server/src/util"
+	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
@@ -116,12 +118,13 @@ func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, us
 	}
 
 	// Finally we can generate the session token and try to log the user in.
-	// AddSession checks that the user is active and below the session limit.
+	// AddSession checks that the user is still active, has the same password, and
+	// is below the session limit.
 	sessionToken := util.MakeRandomString(cfg.SessionTokenLen)
 	hashedToken := util.QuickInsecureHash(*sessionToken)
 
 	session := user.BuildSession(cfg, device, *hashedToken)
-	problem = repository.AddSession(ctx, db, dbUser.UUID, *session)
+	problem = repository.AddSession(ctx, db, dbUser.UUID, dbUser.HashedPassword, *session)
 	if problem != nil {
 		log.Error("Unable to login user %v: %v", dbUser.UUID, problem)
 		return "", util.ProblemToProblemList(problem)
@@ -141,10 +144,12 @@ func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, us
 // # Returns
 //
 //   - *user.DBUser: The logged in user. Nil if the session token isn't valid.
+//   - string: Hash of the session token
 //   - *genutil.Problem: Set if we couldn't check the token, which doesn't mean that it's invalid. Nil if there were no problems.
-func GetUserFromSessionToken(ctx context.Context, db *mongo.Database, unhashedSessionToken string) (*user.DBUser, *genutil.Problem) {
-	hashedToken := util.QuickInsecureHash(unhashedSessionToken)
-	return repository.FindUserByHashedSessionToken(ctx, db, *hashedToken)
+func GetUserFromSessionToken(ctx context.Context, db *mongo.Database, unhashedSessionToken string) (*user.DBUser, string, *genutil.Problem) {
+	hashedToken := *util.QuickInsecureHash(unhashedSessionToken)
+	dbUser, problem := repository.FindUserByHashedSessionToken(ctx, db, hashedToken)
+	return dbUser, hashedToken, problem
 }
 
 func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.ProblemList {
@@ -219,4 +224,89 @@ func makeNotActiveProblemList() *genutil.ProblemList {
 	return &genutil.ProblemList{
 		Problems: list,
 	}
+}
+
+// SvcGetThisSession gets the details of the session that made the request.
+//
+// # Parameters
+//
+//   - dbUser: The user who made the request
+//   - hashedSessionToken: Hash of the session token the request was made with
+//
+// # Returns
+//
+//   - *genauth.GetThisSessionResponse: Nil if the user doesn't have this session.
+func SvcGetThisSession(dbUser *user.DBUser, hashedSessionToken string) *genauth.GetThisSessionResponse {
+	session := dbUser.FindSession(hashedSessionToken)
+	if session == nil {
+		return nil
+	}
+	return &genauth.GetThisSessionResponse{Session: session.ToProto()}
+}
+
+// SvcLogoutHere logs a user out of the session that made the request.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user who made the request
+//   - hashedSessionToken: Hash of the session token the request was made with
+//
+// # Returns
+//
+//   - *genauth.LogoutHereResponse: Has a problem if the user wasn't logged out. Never nil.
+func SvcLogoutHere(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, hashedSessionToken string) *genauth.LogoutHereResponse {
+	// If the session is already gone the user is logged out, so that's fine
+	_, problem := repository.RemoveSessionByHashedToken(ctx, db, userUUID, hashedSessionToken)
+	return &genauth.LogoutHereResponse{Problem: problem}
+}
+
+// SvcLogoutSomewhere logs a user out of one of their own sessions.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user who made the request
+//   - req: Logout request from the client
+//
+// # Returns
+//
+//   - *genauth.LogoutSomewhereResponse: Has a problem if the session wasn't logged out. Never nil.
+func SvcLogoutSomewhere(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, req *genauth.LogoutSomewhereRequest) *genauth.LogoutSomewhereResponse {
+	sessionUUID, err := uuid.Parse(req.GetSessionUuid())
+	if err != nil {
+		return &genauth.LogoutSomewhereResponse{Problem: &genutil.Problem{
+			ProblemType: genutil.ProblemType_INVALID_INPUT,
+			Message:     "Must be a valid UUID",
+			Field:       new("session_uuid"),
+		}}
+	}
+
+	removed, problem := repository.RemoveSessionByUUID(ctx, db, userUUID, sessionUUID)
+	if problem == nil && !removed {
+		problem = &genutil.Problem{
+			ProblemType: genutil.ProblemType_NOT_FOUND,
+			Message:     "Session not found",
+			Field:       new("session_uuid"),
+		}
+	}
+	return &genauth.LogoutSomewhereResponse{Problem: problem}
+}
+
+// SvcLogoutEverywhere logs a user out of all their sessions, including the one
+// that made the request.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user who made the request
+//
+// # Returns
+//
+//   - *genauth.LogoutEverywhereResponse: Has a problem if the user wasn't logged out. Never nil.
+func SvcLogoutEverywhere(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) *genauth.LogoutEverywhereResponse {
+	return &genauth.LogoutEverywhereResponse{Problem: repository.RemoveAllSessions(ctx, db, userUUID)}
 }

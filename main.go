@@ -20,6 +20,7 @@ import (
 	grpcauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/auth"
 	grpcnoauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/noauth"
 	grpcuser "github.com/clintonveterinaryclinic/transcription-server/src/grpc/user"
+	grpcuseradmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/useradmin"
 	grpcversion "github.com/clintonveterinaryclinic/transcription-server/src/grpc/version"
 )
 
@@ -38,9 +39,18 @@ func main() {
 	}
 
 	listener := makeListener(config)
-	server := grpc.NewServer()
+	server := grpc.NewServer(
+		// These run in order, the admin check needs the user from the session
+		grpc.ChainUnaryInterceptor(grpcimpl.UnaryAuthInterceptor(db), grpcimpl.UnaryAdminInterceptor()),
+		grpc.ChainStreamInterceptor(
+			grpcimpl.StreamAuthInterceptor(db),
+			grpcimpl.StreamAdminInterceptor(),
+			grpcimpl.StreamLimitInterceptor(config.MaxOpenStreams),
+		),
+	)
 	gennoauth.RegisterNoAuthServer(server, &grpcnoauth.Server{Tools: &tools})
 	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: &tools})
+	genuser.RegisterUserAdminServer(server, &grpcuseradmin.Server{Tools: &tools})
 	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: &tools})
 	genutil.RegisterVersionServer(server, &grpcversion.Server{})
 

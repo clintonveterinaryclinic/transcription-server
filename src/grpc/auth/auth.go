@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 
+	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
+	"github.com/clintonveterinaryclinic/transcription-server/src/service"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,7 +31,10 @@ type Server struct {
 //   - error:
 func (s *Server) WatchSessions(req *genauth.GetSessionsRequest, stream grpc.ServerStreamingServer[genauth.GetSessionsResponse]) error {
 	log.Debug("Received WatchSessions request")
-	return status.Error(codes.Unimplemented, "WatchSessions is not implemented yet")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	info := grpcimpl.GetAuthInfo(stream.Context())
+	return service.SvcWatchSessions(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
 }
 
 // GetThisSession gets details about this session
@@ -45,7 +50,34 @@ func (s *Server) WatchSessions(req *genauth.GetSessionsRequest, stream grpc.Serv
 //   - error:
 func (s *Server) GetThisSession(ctx context.Context, req *genauth.GetThisSessionRequest) (*genauth.GetThisSessionResponse, error) {
 	log.Debug("Received GetThisSession request")
-	return nil, status.Error(codes.Unimplemented, "GetThisSession is not implemented yet")
+
+	info := grpcimpl.GetAuthInfo(ctx)
+	response := service.SvcGetThisSession(info.User, info.HashedSessionToken)
+	if response == nil {
+		// Shouldn't happen, the interceptor found the user by this session
+		log.Error("User %s doesn't have the session they made a request with", info.User.UUID)
+		return nil, status.Error(codes.Internal, "Unable to get this session")
+	}
+	return response, nil
+}
+
+// LogoutHere logs out of the session that made the request
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genauth.LogoutHereResponse:
+//   - error:
+func (s *Server) LogoutHere(ctx context.Context, req *genauth.LogoutHereRequest) (*genauth.LogoutHereResponse, error) {
+	log.Debug("Received LogoutHere request")
+
+	info := grpcimpl.GetAuthInfo(ctx)
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcLogoutHere(ctx, db, info.User.UUID, info.HashedSessionToken), nil
 }
 
 // LogoutSomewhere logs out of a specific session
@@ -61,7 +93,10 @@ func (s *Server) GetThisSession(ctx context.Context, req *genauth.GetThisSession
 //   - error:
 func (s *Server) LogoutSomewhere(ctx context.Context, req *genauth.LogoutSomewhereRequest) (*genauth.LogoutSomewhereResponse, error) {
 	log.Debug("Received LogoutSomewhere request")
-	return nil, status.Error(codes.Unimplemented, "LogoutSomewhere is not implemented yet")
+
+	info := grpcimpl.GetAuthInfo(ctx)
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcLogoutSomewhere(ctx, db, info.User.UUID, req), nil
 }
 
 // LogoutEverywhere logs out of all sessions
@@ -77,5 +112,8 @@ func (s *Server) LogoutSomewhere(ctx context.Context, req *genauth.LogoutSomewhe
 //   - error:
 func (s *Server) LogoutEverywhere(ctx context.Context, req *genauth.LogoutEverywhereRequest) (*genauth.LogoutEverywhereResponse, error) {
 	log.Debug("Received LogoutEverywhere request")
-	return nil, status.Error(codes.Unimplemented, "LogoutEverywhere is not implemented yet")
+
+	info := grpcimpl.GetAuthInfo(ctx)
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcLogoutEverywhere(ctx, db, info.User.UUID), nil
 }

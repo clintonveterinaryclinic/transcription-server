@@ -51,6 +51,13 @@ type ServerConfig struct {
 
 	// How long a session lasts after logging in
 	SessionLengthSeconds int64 `env:"SESSION_LENGTH_SECONDS,required"`
+
+	// How often WatchSessions removes the expired sessions of the user
+	WatchSessionsPollingPeriodS int `env:"WATCH_SESSIONS_POLLING_PERIOD_S,required"`
+
+	// Max number of streams that can be open at once, from all users together.
+	// Also sets the size of the MongoDB connection pool, see mongowrap.GetClient.
+	MaxOpenStreams int `env:"MAX_OPEN_STREAMS,required"`
 }
 
 var server_config ServerConfig
@@ -81,6 +88,12 @@ func GetServerConfig() *ServerConfig {
 
 		if server_config.PasswordHashCost < 4 || server_config.PasswordHashCost > 32 {
 			log.Abort("Server password hash cost must be in the range [4 .. 32], per bcrypt.")
+		}
+		if server_config.WatchSessionsPollingPeriodS < 1 {
+			log.Abort("WATCH_SESSIONS_POLLING_PERIOD_S must be at least 1.")
+		}
+		if server_config.MaxOpenStreams < 1 {
+			log.Abort("MAX_OPEN_STREAMS must be at least 1.")
 		}
 	})
 

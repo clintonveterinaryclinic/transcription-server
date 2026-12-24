@@ -1,0 +1,177 @@
+package service
+
+import (
+	"context"
+
+	"github.com/clintonveterinaryclinic/transcription-server/src/config"
+	"github.com/clintonveterinaryclinic/transcription-server/src/log"
+	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
+	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
+	"github.com/clintonveterinaryclinic/transcription-server/src/util"
+	"github.com/google/uuid"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+
+	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
+	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
+)
+
+// SvcUpdateUser changes the details of a user. Only changes the fields that are in
+// the request.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genuser.UpdateUserResponse: Never nil. Problems are safe to send to the client.
+func SvcUpdateUser(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.UpdateUserRequest) *genuser.UpdateUserResponse {
+	userUUID, problem := parseUserUUID(req.GetUserUuid())
+	if problem != nil {
+		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+	}
+
+	updated, problems := updateDetails(ctx, db, userUUID, req.FirstName, req.LastName, req.Alias)
+	if problems != nil {
+		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: problems}}
+	}
+	log.Info("Admin %s updated the details of user %s", admin.Username, updated.Username)
+	return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_User{User: updated.ToProto()}}
+}
+
+// SvcChangeUserPassword changes the password of a user and logs them out
+// everywhere. The password of an admin can't be changed, not even their own.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genuser.ChangeUserPasswordResponse: Never nil. Problems are safe to send to the client.
+func SvcChangeUserPassword(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.ChangeUserPasswordRequest) *genuser.ChangeUserPasswordResponse {
+	userUUID, problem := parseUserUUID(req.GetUserUuid())
+	if problem == nil {
+		problem = util.GetPasswordProblem(config.GetServerConfig(), req.GetPassword())
+	}
+	if problem != nil {
+		return &genuser.ChangeUserPasswordResponse{Problems: util.ProblemToProblemList(problem)}
+	}
+
+	hashedPassword, err := util.HashPassword(req.GetPassword())
+	if err != nil {
+		// Already logged by HashPassword
+		return &genuser.ChangeUserPasswordResponse{Problems: util.ProblemToProblemList(&genutil.Problem{
+			ProblemType: genutil.ProblemType_SERVER_ERROR,
+			Message:     "Unable to change the password. Try again later.",
+		})}
+	}
+
+	if problem := repository.ChangeUserPassword(ctx, db, userUUID, hashedPassword); problem != nil {
+		return &genuser.ChangeUserPasswordResponse{Problems: util.ProblemToProblemList(problem)}
+	}
+	log.Info("Admin %s changed the password of user %s", admin.Username, userUUID)
+	return &genuser.ChangeUserPasswordResponse{}
+}
+
+// SvcUpdateUserState approves, disables, or deletes a user, and logs them out
+// everywhere. Users who aren't active can't log in. Admins can only be active or
+// disabled.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genuser.UpdateUserStateResponse: Never nil. Problems are safe to send to the client.
+func SvcUpdateUserState(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.UpdateUserStateRequest) *genuser.UpdateUserStateResponse {
+	userUUID, problem := parseUserUUID(req.GetUserUuid())
+	if problem != nil {
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+	}
+	// Clients can also send numbers that aren't in the enum
+	if _, known := genuser.State_name[int32(req.GetState())]; req.State == nil || !known {
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem("state", "Must be a valid state"))}}
+	}
+
+	current, problem := repository.FindUserByUUID(ctx, db, userUUID)
+	if problem == nil && current == nil {
+		problem = &genutil.Problem{
+			ProblemType: genutil.ProblemType_NOT_FOUND,
+			Message:     "User not found",
+		}
+	}
+	if problem != nil {
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+	}
+	if current.State == req.GetState() {
+		// Nothing to change, so don't log them out
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_User{User: current.ToProto()}}
+	}
+
+	updated, problem := repository.UpdateUserState(ctx, db, userUUID, current.State, req.GetState())
+	if problem != nil {
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+	}
+	log.Info("Admin %s changed the state of user %s from %s to %s", admin.Username, updated.Username, current.State, req.GetState())
+	return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_User{User: updated.ToProto()}}
+}
+
+// SvcUpdateUserPermissions changes the privileges of a user. The privileges of an
+// admin can't be lowered, not even their own.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genuser.UpdateUserPermissionsResponse: Never nil. Problems are safe to send to the client.
+func SvcUpdateUserPermissions(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.UpdateUserPermissionsRequest) *genuser.UpdateUserPermissionsResponse {
+	userUUID, problem := parseUserUUID(req.GetUserUuid())
+	if problem != nil {
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+	}
+	// Clients can also send numbers that aren't in the enum
+	if _, known := genuser.Privileges_name[int32(req.GetPrivileges())]; req.Privileges == nil || !known {
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem("privileges", "Must be valid privileges"))}}
+	}
+
+	updated, problem := repository.UpdateUserPrivileges(ctx, db, userUUID, req.GetPrivileges())
+	if problem != nil {
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+	}
+	log.Info("Admin %s changed the privileges of user %s to %s", admin.Username, updated.Username, req.GetPrivileges())
+	return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_User{User: updated.ToProto()}}
+}
+
+// parseUserUUID parses the user_uuid field of a request. The problem is nil if it
+// is valid.
+func parseUserUUID(str string) (uuid.UUID, *genutil.Problem) {
+	userUUID, err := uuid.Parse(str)
+	if err != nil {
+		return uuid.Nil, makeInvalidFieldProblem("user_uuid", "Must be a valid UUID")
+	}
+	return userUUID, nil
+}
+
+func makeInvalidFieldProblem(field, message string) *genutil.Problem {
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_INVALID_INPUT,
+		Message:     message,
+		Field:       new(field),
+	}
+}
