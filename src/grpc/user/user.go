@@ -16,23 +16,6 @@ type Server struct {
 	Tools *grpcimpl.Tools
 }
 
-// Register
-//
-// # Parameters
-//
-//   - ctx:
-//   - req:
-//
-// # Returns
-//
-//   - *genuser.RegisterResponse:
-//   - error:
-func (s *Server) Register(ctx context.Context, req *genuser.RegisterRequest) (*genuser.RegisterResponse, error) {
-	log.Debug("Received Register request")
-
-	return nil, status.Error(codes.Unimplemented, "Register is not implemented yet")
-}
-
 // GetMyDetails
 //
 // # Parameters

@@ -22,6 +22,35 @@ type ServerConfig struct {
 	MongoUsername           string   `env:"MONGO_INITDB_ROOT_USERNAME,required"`
 	MongoPassword           string   `env:"MONGO_INITDB_ROOT_PASSWORD,required" json:"-"` // kept out of the logs
 	MongoPingTimeoutSeconds int      `env:"MONGO_PING_TIMEOUT_SECONDS,required"`
+
+	// Input validation ranges, all inclusive.
+	// String lengths
+	UsernameMinLen  int `env:"USERNAME_MIN_LEN,required"`
+	UsernameMaxLen  int `env:"USERNAME_MAX_LEN,required"`
+	FirstNameMinLen int `env:"FIRSTNAME_MIN_LEN,required"`
+	FirstNameMaxLen int `env:"FIRSTNAME_MAX_LEN,required"`
+	LastNameMinLen  int `env:"LASTNAME_MIN_LEN,required"`
+	LastNameMaxLen  int `env:"LASTNAME_MAX_LEN,required"`
+	AliasMinLen     int `env:"ALIAS_MIN_LEN,required"`
+	AliasMaxLen     int `env:"ALIAS_MAX_LEN,required"`
+	PasswordMinLen  int `env:"PASSWORD_MIN_LEN,required"`
+	PasswordMaxLen  int `env:"PASSWORD_MAX_LEN,required"` // bcrypt can't hash more than 72 bytes
+
+	// Numbers
+	UserCodeMin int `env:"USER_CODE_MIN,required"`
+	UserCodeMax int `env:"USER_CODE_MAX,required"` // sent as an int32
+
+	// Max number of users returned by a search
+	UserSearchMaxResults int64 `env:"USER_SEARCH_MAX_RESULTS,required"`
+
+	// Max number of sessions a user can have at once
+	MaxSessions int `env:"MAX_SESSIONS,required"`
+
+	// Length of session tokens in characters, see util.MakeRandomString
+	SessionTokenLen int `env:"SESSION_TOKEN_LEN,required"`
+
+	// How long a session lasts after logging in
+	SessionLengthSeconds int64 `env:"SESSION_LENGTH_SECONDS,required"`
 }
 
 var server_config ServerConfig
@@ -31,7 +60,7 @@ var server_configOnce sync.Once
 //
 // # Returns
 //
-//   - *ServerConfig:
+//   - *ServerConfig: Load the server config from environment variables once into memory, then on all subsequent requests it returns the pointer. Should be fast.
 func GetServerConfig() *ServerConfig {
 	server_configOnce.Do(func() {
 		log.Debug("Loading config from environment variables...")

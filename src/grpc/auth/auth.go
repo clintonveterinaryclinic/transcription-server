@@ -17,22 +17,6 @@ type Server struct {
 	Tools *grpcimpl.Tools
 }
 
-// Login with your username and password
-//
-// # Parameters
-//
-//   - ctx:
-//   - req:
-//
-// # Returns
-//
-//   - *genauth.LoginResponse:
-//   - error:
-func (s *Server) Login(ctx context.Context, req *genauth.LoginRequest) (*genauth.LoginResponse, error) {
-	log.Debug("Received Login request")
-	return nil, status.Error(codes.Unimplemented, "Login is not implemented yet")
-}
-
 // WatchSessions streams your active sessions. The stream ends when this returns.
 //
 // # Parameters

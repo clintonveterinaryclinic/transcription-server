@@ -1,0 +1,29 @@
+package util
+
+import (
+	"crypto/rand"
+	"math/big"
+
+	"github.com/clintonveterinaryclinic/transcription-server/src/log"
+)
+
+const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()"
+
+func MakeRandomString(length int) *string {
+	result := make([]byte, length)
+	max := big.NewInt(int64(len(charset)))
+
+	for i := range result {
+		num, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			log.Abort("Unable to generate a random string: %v", err)
+		}
+		result[i] = charset[num.Int64()]
+	}
+	str := string(result)
+	return &str
+}
+
+func MakeSafeString() string {
+	return rand.Text()
+}

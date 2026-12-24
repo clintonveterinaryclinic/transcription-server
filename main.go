@@ -8,16 +8,17 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model"
-	"github.com/clintonveterinaryclinic/transcription-server/src/model/auth"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
 	"google.golang.org/grpc"
 
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
+	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
 	grpcauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/auth"
+	grpcnoauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/noauth"
 	grpcuser "github.com/clintonveterinaryclinic/transcription-server/src/grpc/user"
 	grpcversion "github.com/clintonveterinaryclinic/transcription-server/src/grpc/version"
 )
@@ -31,7 +32,6 @@ func main() {
 
 	db := mongoClient.Database(config.MongoDB)
 	user.ApplyIndexes(context.Background(), db)
-	auth.ApplyIndexes(context.Background(), db)
 
 	tools := grpcimpl.Tools{
 		MongoClient: mongoClient,
@@ -39,6 +39,7 @@ func main() {
 
 	listener := makeListener(config)
 	server := grpc.NewServer()
+	gennoauth.RegisterNoAuthServer(server, &grpcnoauth.Server{Tools: &tools})
 	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: &tools})
 	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: &tools})
 	genutil.RegisterVersionServer(server, &grpcversion.Server{})
