@@ -8,8 +8,6 @@ import (
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/service"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // Server implements the NoAuth service. These requests are not authenticated.
@@ -53,5 +51,6 @@ func (s *Server) Register(ctx context.Context, req *gennoauth.RegisterRequest) (
 func (s *Server) Login(ctx context.Context, req *gennoauth.LoginRequest) (*gennoauth.LoginResponse, error) {
 	log.Debug("Received Login request")
 
-	return nil, status.Error(codes.Unimplemented, "Login is not implemented yet")
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcLogin(ctx, db, req), nil
 }

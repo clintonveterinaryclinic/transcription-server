@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"math/big"
 
+	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 )
 
@@ -26,4 +27,19 @@ func MakeRandomString(length int) *string {
 
 func MakeSafeString() string {
 	return rand.Text()
+}
+
+func MakeServerError() *genutil.Problem {
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_SERVER_ERROR,
+		Message:     "Server error",
+	}
+}
+
+func MakeServerErrorList() *genutil.ProblemList {
+	slice := make([]*genutil.Problem, 1)
+	slice[0] = MakeServerError()
+	return &genutil.ProblemList{
+		Problems: slice,
+	}
 }

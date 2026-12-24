@@ -121,23 +121,8 @@ func FindUserByUUID(ctx context.Context, db *mongo.Database, userUUID uuid.UUID)
 //   - *user.DBUser: Pointer to the user with the requested username. Nil if the user doesn't exist.
 //   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
 func FindByUsername(ctx context.Context, db *mongo.Database, username string) (*user.DBUser, *genutil.Problem) {
-
 	filter := bson.D{{Key: "username", Value: username}}
-	var dbUser user.DBUser
-	err := db.Collection(user.Collection).FindOne(ctx, filter).Decode(&dbUser)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil, nil
-	}
-	if err != nil {
-		// Only log the details, clients shouldn't see database errors
-		log.Error("Unable to find user %s:", username)
-		log.Error("%v", err)
-		return nil, &genutil.Problem{
-			ProblemType: genutil.ProblemType_SERVER_ERROR,
-			Message:     "Unable to find user, try again later.",
-		}
-	}
-	return &dbUser, nil
+	return getOneUserFromFilter(ctx, db, filter)
 }
 
 // Finds a user by their unique user code.
@@ -154,22 +139,7 @@ func FindByUsername(ctx context.Context, db *mongo.Database, username string) (*
 //   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
 func FindByUserCode(ctx context.Context, db *mongo.Database, userCode int) (*user.DBUser, *genutil.Problem) {
 	filter := bson.D{{Key: "user_code", Value: userCode}}
-	var dbUser user.DBUser
-	err := db.Collection(user.Collection).FindOne(ctx, filter).Decode(&dbUser)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil, nil
-	}
-	if err != nil {
-		// Only log the details, clients shouldn't see database errors
-		log.Error("Unable to find user with code %d:", userCode)
-		log.Error("%v", err)
-		return nil, &genutil.Problem{
-			ProblemType: genutil.ProblemType_SERVER_ERROR,
-			Message:     "Unable to find user, try again later.",
-		}
-	}
-	return &dbUser, nil
-
+	return getOneUserFromFilter(ctx, db, filter)
 }
 
 // Get all users in the provided states.
@@ -374,4 +344,47 @@ func ClearExpiredSessionsByUsername(ctx context.Context, db *mongo.Database, use
 		}
 	}
 	return nil
+}
+
+// FindUserByHashedSessionToken finds the active user that a session belongs to.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - hashedSessionToken: Hash of the session token, see util.QuickInsecureHash
+//
+// # Returns
+//
+//   - *user.DBUser: Pointer to the user the session belongs to. Nil if the session doesn't exist, is expired, or the user isn't active.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func FindUserByHashedSessionToken(ctx context.Context, db *mongo.Database, hashedSessionToken string) (*user.DBUser, *genutil.Problem) {
+	filter := bson.M{
+		"state": genuser.State_ACTIVE,
+		// $elemMatch so the token and expiration have to be from the same session
+		"sessions": bson.M{"$elemMatch": bson.M{
+			"hashed_session_token": hashedSessionToken,
+			"expiration":           bson.M{"$gt": time.Now().Unix()},
+		}},
+	}
+
+	return getOneUserFromFilter(ctx, db, filter)
+}
+
+func getOneUserFromFilter(ctx context.Context, db *mongo.Database, filter any) (*user.DBUser, *genutil.Problem) {
+	var dbUser user.DBUser
+	err := db.Collection(user.Collection).FindOne(ctx, filter).Decode(&dbUser)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		// Only log the details, clients shouldn't see database errors
+		log.Error("Unable to find user:")
+		log.Error("%v", err)
+		return nil, &genutil.Problem{
+			ProblemType: genutil.ProblemType_SERVER_ERROR,
+			Message:     "Unable to find user, try again later.",
+		}
+	}
+	return &dbUser, nil
 }

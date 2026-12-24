@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
+	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
@@ -13,7 +14,45 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
-func Login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, username *string, password, device string, userCode *int) (string, *genutil.ProblemList) {
+// SvcLogin logs in the user in the request, see login.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - req: Login request from the client
+//
+// # Returns
+//
+//   - *gennoauth.LoginResponse: The session token, or the problems that are safe to send to the client. Never nil.
+func SvcLogin(ctx context.Context, db *mongo.Database, req *gennoauth.LoginRequest) *gennoauth.LoginResponse {
+	// Both stay nil if the client sent neither, login returns a problem for that
+	var username *string
+	var userCode *int
+	switch public := req.GetPublic().(type) {
+	case *gennoauth.LoginRequest_Username:
+		username = &public.Username
+	case *gennoauth.LoginRequest_UserCode:
+		userCode = new(int(public.UserCode))
+	}
+
+	sessionToken, problems := login(config.GetServerConfig(), ctx, db, username, req.GetPassword(), req.GetDevice(), userCode)
+	if problems != nil {
+		return &gennoauth.LoginResponse{
+			Result: &gennoauth.LoginResponse_Problems{Problems: problems},
+		}
+	}
+	if sessionToken == "" {
+		return &gennoauth.LoginResponse{
+			Result: &gennoauth.LoginResponse_Problems{Problems: util.MakeServerErrorList()},
+		}
+	}
+	return &gennoauth.LoginResponse{
+		Result: &gennoauth.LoginResponse_SessionToken{SessionToken: sessionToken},
+	}
+}
+
+func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, username *string, password, device string, userCode *int) (string, *genutil.ProblemList) {
 	var dbUser *user.DBUser = nil
 	var problem *genutil.Problem = nil
 	var publicField string
@@ -89,6 +128,23 @@ func Login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, us
 	}
 	log.Info("User %s has logged in", dbUser.Username)
 	return *sessionToken, nil
+}
+
+// GetUserFromSessionToken gets the user who is logged in with this session token.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - unhashedSessionToken: The session token sent by the client
+//
+// # Returns
+//
+//   - *user.DBUser: The logged in user. Nil if the session token isn't valid.
+//   - *genutil.Problem: Set if we couldn't check the token, which doesn't mean that it's invalid. Nil if there were no problems.
+func GetUserFromSessionToken(ctx context.Context, db *mongo.Database, unhashedSessionToken string) (*user.DBUser, *genutil.Problem) {
+	hashedToken := util.QuickInsecureHash(unhashedSessionToken)
+	return repository.FindUserByHashedSessionToken(ctx, db, *hashedToken)
 }
 
 func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.ProblemList {

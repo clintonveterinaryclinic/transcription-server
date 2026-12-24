@@ -449,6 +449,53 @@ func TestSessions(t *testing.T) {
 	})
 }
 
+// TestFindUserByHashedSessionToken checks that only valid sessions of active
+// users are found
+//
+// # Parameters
+//
+//   - t:
+func TestFindUserByHashedSessionToken(t *testing.T) {
+	db := testDB(t)
+	// Tokens start with the username they belong to
+	addUser := func(username string, state genuser.State) {
+		dbUser := newUser(username, state)
+		dbUser.Sessions = []user.Session{
+			{UUID: uuid.New(), HashedSessionToken: username + " expired", Expiration: time.Now().Add(-time.Hour).Unix()},
+			{UUID: uuid.New(), HashedSessionToken: username + " valid", Expiration: time.Now().Add(time.Hour).Unix()},
+		}
+		register(t, db, dbUser)
+	}
+	addUser("neo", genuser.State_ACTIVE)
+	addUser("trinity", genuser.State_ACTIVE)
+	addUser("mouse", genuser.State_PENDING_APPROVAL)
+	addUser("cypher", genuser.State_DELETED)
+
+	for token, want := range map[string]string{
+		"neo valid":     "neo",
+		"trinity valid": "trinity",
+		"neo expired":   "", // even though neo has another session that is valid
+		"mouse valid":   "",
+		"cypher valid":  "",
+		"unknown":       "",
+		"":              "",
+	} {
+		t.Run(token, func(t *testing.T) {
+			found, problem := FindUserByHashedSessionToken(t.Context(), db, token)
+			if problem != nil {
+				t.Fatalf("unexpected problem: %v", problem)
+			}
+			got := ""
+			if found != nil {
+				got = found.Username
+			}
+			if got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestDatabaseErrors checks that every function returns a SERVER_ERROR when the
 // database fails, using a canceled context to make it fail
 //
@@ -468,6 +515,7 @@ func TestDatabaseErrors(t *testing.T) {
 	session := AddSession(ctx, db, uuid.New(), user.Session{})
 	clearedByUUID := ClearExpiredSessionsByUuid(ctx, db, uuid.New())
 	clearedByUsername := ClearExpiredSessionsByUsername(ctx, db, "neo")
+	_, bySession := FindUserByHashedSessionToken(ctx, db, "token")
 	problems := map[string]*genutil.Problem{
 		"FindUserByUUID":                 byUUID,
 		"FindByUsername":                 byUsername,
@@ -477,6 +525,7 @@ func TestDatabaseErrors(t *testing.T) {
 		"AddSession":                     session,
 		"ClearExpiredSessionsByUuid":     clearedByUUID,
 		"ClearExpiredSessionsByUsername": clearedByUsername,
+		"FindUserByHashedSessionToken":   bySession,
 	}
 	if registered := RegisterUser(ctx, db, newUser("neo", genuser.State_ACTIVE)).GetProblems(); len(registered) == 1 {
 		problems["RegisterUser"] = registered[0]

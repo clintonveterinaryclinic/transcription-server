@@ -128,6 +128,10 @@ func ApplyIndexes(ctx context.Context, db *mongo.Database) {
 			Keys:    bson.D{{Key: "state", Value: 1}},
 			Options: options.Index(),
 		},
+		// Index on session tokens, every authenticated request looks one up
+		{
+			Keys: bson.D{{Key: "sessions.hashed_session_token", Value: 1}},
+		},
 	})
 	if err != nil {
 		log.Error("Unable to apply indexes. Something may be wrong with the database.")
