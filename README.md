@@ -111,10 +111,24 @@ Logging in returns a session token. Send it in the `x-session-token` metadata of
 ### Interceptors
 These run before every request, in this order. If one refuses, the request stops there.
 1. **Session:** Finds the user from their token. Handlers can get them with `grpcimpl.GetAuthInfo(ctx)`.
-2. **Admin:** Checks that the user is an admin, only for `UserAdmin`.
+2. **Permissions:** Checks that the user has the privileges for this request. See [below](#permissions).
 3. **Stream limit:** Checks that there aren't too many open streams, only for streams.
 
 New requests need a session by default. The exceptions are in `isPublic` in `src/grpc/interceptor.go`.
+
+### Permissions
+Requests that need more than being logged in are listed in `requirements` in `src/grpc/permissions.go`:
+```go
+var requirements = []Requirement{
+	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
+	RequireAtLeastStaff(genuser.UserService_SearchForUser_FullMethodName),
+}
+```
+- **`RequireAtLeastStaff`** also allows everyone higher, so doctors and admins too. There is one for `Guest`, `Staff`, `Doctor`, and `Admin`. Use these unless you have a reason not to.
+- **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
+- `allOf` is every request of a service, including ones that are added later.
+
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered.
 
 ## Streams
 `WatchSessions` and `WatchMyDetails` send the current state right away, then again every time it changes. They use a MongoDB change stream that only gets changes to that user, which is why MongoDB has to be a replica set.
@@ -210,17 +224,20 @@ go test ./src/...
 ```
 The repository, login, and admin tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
-There are no tests for the rest of logging in, the handlers, or the session and admin interceptors yet.
+`TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
+
+There are no tests for the rest of logging in, the handlers, or the session interceptor yet.
 
 ## Adding a request
 1. Add it to a proto in `local-dev/proto`, and run `apply` to regenerate the Go code.
 2. Add the query to `src/repository`, the logic to `src/service`, and the handler to `src/grpc`.
 3. If a problem can be about a new field, add it to `Field` in `util/problem.proto`. See [Fields](#fields).
 4. If it's a new service, register it in `main.go`.
-5. Add a request to `local-dev/bruno`, and describe it in its docs.
-6. Update the table in [Requests](#requests).
+5. Decide who can use it, and add it to `wantPrivileges` in `src/grpc/permissions_test.go`.
+6. Add a request to `local-dev/bruno`, and describe it in its docs.
+7. Update the table in [Requests](#requests).
 
-Requests need a session unless you add them to `isPublic`. Only `UserAdmin` checks for admins by itself. Anywhere else, use `HasPrivileges` in the service function.
+Requests need a session unless you add them to `isPublic`. Everyone who is logged in can use them, unless you add them to `requirements` or they are in `UserAdmin`. See [Permissions](#permissions).
 
 `local-dev` is its own repo, so commit and push the changes there too.
 

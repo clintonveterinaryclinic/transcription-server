@@ -40,13 +40,8 @@ func main() {
 
 	listener := makeListener(config)
 	server := grpc.NewServer(
-		// These run in order, the admin check needs the user from the session
-		grpc.ChainUnaryInterceptor(grpcimpl.UnaryAuthInterceptor(db), grpcimpl.UnaryAdminInterceptor()),
-		grpc.ChainStreamInterceptor(
-			grpcimpl.StreamAuthInterceptor(db),
-			grpcimpl.StreamAdminInterceptor(),
-			grpcimpl.StreamLimitInterceptor(config.MaxOpenStreams),
-		),
+		grpc.ChainUnaryInterceptor(grpcimpl.UnaryInterceptors(db)...),
+		grpc.ChainStreamInterceptor(grpcimpl.StreamInterceptors(db, config.MaxOpenStreams)...),
 	)
 	gennoauth.RegisterNoAuthServer(server, &grpcnoauth.Server{Tools: &tools})
 	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: &tools})

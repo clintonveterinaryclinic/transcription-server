@@ -15,7 +15,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
-	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
 
@@ -149,62 +148,6 @@ func authenticate(ctx context.Context, db *mongo.Database, fullMethod string) (c
 	}
 
 	return context.WithValue(ctx, authInfoKey{}, &AuthInfo{User: dbUser, HashedSessionToken: hashedToken}), nil
-}
-
-// UnaryAdminInterceptor makes sure that only admins can use the UserAdmin
-// service. Has to run after UnaryAuthInterceptor.
-//
-// # Returns
-//
-//   - grpc.UnaryServerInterceptor:
-func UnaryAdminInterceptor() grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		if err := checkAdmin(ctx, info.FullMethod); err != nil {
-			return nil, err
-		}
-		return handler(ctx, req)
-	}
-}
-
-// StreamAdminInterceptor does the same as UnaryAdminInterceptor, but for streams.
-// Has to run after StreamAuthInterceptor.
-//
-// # Returns
-//
-//   - grpc.StreamServerInterceptor:
-func StreamAdminInterceptor() grpc.StreamServerInterceptor {
-	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		if err := checkAdmin(stream.Context(), info.FullMethod); err != nil {
-			return err
-		}
-		return handler(srv, stream)
-	}
-}
-
-// checkAdmin checks that the user is an admin if the method needs it.
-//
-// # Parameters
-//
-//   - ctx: Context of the request, with the AuthInfo in it
-//   - fullMethod: The method that is being called
-//
-// # Returns
-//
-//   - error: Safe to send to the client. Nil if the request is allowed.
-func checkAdmin(ctx context.Context, fullMethod string) error {
-	if !strings.HasPrefix(fullMethod, "/"+genuser.UserAdmin_ServiceDesc.ServiceName+"/") {
-		return nil
-	}
-
-	info := GetAuthInfo(ctx)
-	if info == nil {
-		return status.Error(codes.Unauthenticated, "Not logged in")
-	}
-	if !info.User.HasPrivileges(genuser.Privileges_ADMIN) {
-		log.Warn("User %s isn't an admin, so can't call %s", info.User.Username, fullMethod)
-		return status.Error(codes.PermissionDenied, "Only admins can do this")
-	}
-	return nil
 }
 
 // StreamLimitInterceptor refuses new streams when too many are open. Put it after

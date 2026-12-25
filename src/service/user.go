@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
-	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/clintonveterinaryclinic/transcription-server/src/util"
@@ -155,27 +154,22 @@ func getUniquenessProblems(ctx context.Context, db *mongo.Database, dbUser *user
 	return &problems
 }
 
-// SvcSearchForUser searches for users. Needs at least STAFF privileges. Admins
-// can find users in every state, everyone else only finds active users. Returns
-// at most UserSearchMaxResults users.
+// SvcSearchForUser searches for users. Admins can find users in every state,
+// everyone else only finds active users. Returns at most UserSearchMaxResults
+// users.
 //
 // # Parameters
 //
 //   - ctx: Context of the request
 //   - db: DB Client
-//   - dbUser: The user who made the request
+//   - dbUser: The user who made the request. The interceptor checks that they can search.
 //   - req: Search request from the client. A blank query matches every user, see repository.SearchUsers.
 //
 // # Returns
 //
 //   - *genuser.SearchForUserResponse: Users that match the search. Nil if there was an error.
-//   - error: gRPC error that is safe to send to the client. PermissionDenied if the user isn't allowed to search.
+//   - error: gRPC error that is safe to send to the client. Unavailable if the database failed.
 func SvcSearchForUser(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, req *genuser.SearchForUserRequest) (*genuser.SearchForUserResponse, error) {
-	if !dbUser.HasPrivileges(genuser.Privileges_STAFF) {
-		log.Warn("User %s isn't allowed to search for users", dbUser.Username)
-		return nil, status.Error(codes.PermissionDenied, "You are not allowed to search for users")
-	}
-
 	// Also the order of the results
 	states := []genuser.State{genuser.State_ACTIVE}
 	if dbUser.HasPrivileges(genuser.Privileges_ADMIN) {
