@@ -43,6 +43,8 @@ type ServerConfig struct {
 	AliasMaxLen     int `env:"ALIAS_MAX_LEN,required"`
 	PasswordMinLen  int `env:"PASSWORD_MIN_LEN,required"`
 	PasswordMaxLen  int `env:"PASSWORD_MAX_LEN,required"` // bcrypt can't hash more than 72 bytes
+	RoomNameMinLen  int `env:"ROOM_NAME_MIN_LEN,required"`
+	RoomNameMaxLen  int `env:"ROOM_NAME_MAX_LEN,required"`
 
 	// Numbers
 	UserCodeMin int `env:"USER_CODE_MIN,required"`

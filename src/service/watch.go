@@ -20,7 +20,7 @@ import (
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 )
 
-// Why a stream was stopped, see watchMyself
+// Why a stream was stopped, see watchWhileLoggedIn
 var errSessionExpired = errors.New("session expired")
 
 // SvcWatchSessions sends the sessions of the user who made the request, and sends
@@ -43,8 +43,8 @@ func SvcWatchSessions(ctx context.Context, db *mongo.Database, dbUser *user.DBUs
 	defer cancel()
 	go clearExpiredSessionsUntilDone(ctx, db, dbUser.UUID)
 
-	return watchMyself(ctx, db, dbUser, hashedSessionToken, send, func(current *user.DBUser) *genauth.GetSessionsResponse {
-		return makeSessionsResponse(current.Sessions)
+	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(_ context.Context, current *user.DBUser) (*genauth.GetSessionsResponse, error) {
+		return makeSessionsResponse(current.Sessions), nil
 	})
 }
 
@@ -97,14 +97,14 @@ func makeSessionsResponse(sessions []user.Session) *genauth.GetSessionsResponse 
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
 func SvcWatchMyDetails(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(*genuser.WatchMyDetailsResponse) error) error {
-	return watchMyself(ctx, db, dbUser, hashedSessionToken, send, func(current *user.DBUser) *genuser.WatchMyDetailsResponse {
-		return &genuser.WatchMyDetailsResponse{Details: current.ToProto()}
+	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(_ context.Context, current *user.DBUser) (*genuser.WatchMyDetailsResponse, error) {
+		return &genuser.WatchMyDetailsResponse{Details: current.ToProto()}, nil
 	})
 }
 
-// watchMyself sends a response made from the user who made the request, and sends
-// it again every time it changes. The interceptor only checks the session when a
-// stream starts, so this ends the stream as soon as the session does.
+// watchWhileLoggedIn sends a response, and sends it again every time it changes.
+// The interceptor only checks the session when a stream starts, so this ends the
+// stream as soon as the session does.
 //
 // # Parameters
 //
@@ -113,12 +113,13 @@ func SvcWatchMyDetails(ctx context.Context, db *mongo.Database, dbUser *user.DBU
 //   - dbUser: The user who made the request
 //   - hashedSessionToken: Hash of the session token the request was made with
 //   - send: Sends a response to the client
-//   - makeResponse: Makes the response from the user as they are now
+//   - makeResponse: Makes the response, and gets the user as they are now. An error ends the stream, so it has to be safe to send to the client.
+//   - others: The collections the response is made from, if it's not only the user
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func watchMyself[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(T) error, makeResponse func(*user.DBUser) T) error {
+func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(T) error, makeResponse func(context.Context, *user.DBUser) (T, error), others ...string) error {
 	notLoggedIn := status.Error(codes.Unauthenticated, "Not logged in")
 
 	session := dbUser.FindSession(hashedSessionToken)
@@ -134,7 +135,7 @@ func watchMyself[T proto.Message](ctx context.Context, db *mongo.Database, dbUse
 
 	var last T
 	sent := false
-	for current, problem := range repository.WatchUser(ctx, db, dbUser.UUID) {
+	for current, problem := range repository.WatchUser(ctx, db, dbUser.UUID, others...) {
 		if problem != nil {
 			return status.Error(codes.Unavailable, problem.GetMessage())
 		}
@@ -147,8 +148,15 @@ func watchMyself[T proto.Message](ctx context.Context, db *mongo.Database, dbUse
 			return notLoggedIn
 		}
 
-		// Something else about the user may have changed
-		response := makeResponse(current)
+		response, err := makeResponse(ctx, current)
+		if ctx.Err() != nil {
+			// Not a problem with the response, see below
+			break
+		}
+		if err != nil {
+			return err
+		}
+		// Something else may have changed
 		if sent && proto.Equal(last, response) {
 			continue
 		}

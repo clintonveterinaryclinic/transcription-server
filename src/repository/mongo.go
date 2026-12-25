@@ -208,7 +208,8 @@ func GetAllUsersInState(ctx context.Context, db *mongo.Database, states []genuse
 	return users, nil
 }
 
-// WatchUser gets a user, and then again every time anything about them changes.
+// WatchUser gets a user, and then again every time anything about them changes, or
+// anything in the other collections.
 // Use it with range. It blocks until the next change, and stops when the context
 // is canceled, when there is a problem, or when you break out of the loop.
 //
@@ -217,16 +218,20 @@ func GetAllUsersInState(ctx context.Context, db *mongo.Database, states []genuse
 //   - ctx: Context of the request. Cancel it to stop watching.
 //   - db: DB Client
 //   - userUUID: UUID of the user to watch
+//   - others: Collections to also watch. Uses one change stream for everything, because each one keeps a connection busy.
 //
 // # Returns
 //
 //   - iter.Seq2[*user.DBUser, *genutil.Problem]: The user as they are now. Nil if they don't exist (anymore). If there is a problem, then it's the last thing you get.
-func WatchUser(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) iter.Seq2[*user.DBUser, *genutil.Problem] {
+func WatchUser(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, others ...string) iter.Seq2[*user.DBUser, *genutil.Problem] {
 	return func(yield func(*user.DBUser, *genutil.Problem) bool) {
-		// Only changes to this user. An update only has the fields that changed,
-		// UpdateLookup adds the whole user.
-		pipeline := mongo.Pipeline{{{Key: "$match", Value: bson.M{"documentKey._id": userUUID}}}}
-		stream, err := db.Collection(user.Collection).Watch(ctx, pipeline,
+		// Only changes to this user, not to the others. An update only has the
+		// fields that changed, UpdateLookup adds the whole user.
+		match := bson.A{bson.M{"ns.coll": user.Collection, "documentKey._id": userUUID}}
+		for _, collection := range others {
+			match = append(match, bson.M{"ns.coll": collection})
+		}
+		stream, err := db.Watch(ctx, mongo.Pipeline{{{Key: "$match", Value: bson.M{"$or": match}}}},
 			options.ChangeStream().SetFullDocument(options.UpdateLookup))
 		if err != nil {
 			if ctx.Err() == nil {
@@ -245,14 +250,18 @@ func WatchUser(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) iter
 		}
 
 		for stream.Next(ctx) {
-			var event struct {
-				FullDocument *user.DBUser `bson:"fullDocument"`
+			// Changes in the other collections don't change the user
+			if stream.Current.Lookup("ns", "coll").StringValue() == user.Collection {
+				var event struct {
+					FullDocument *user.DBUser `bson:"fullDocument"`
+				}
+				if err := stream.Decode(&event); err != nil {
+					yield(nil, makeWatchProblem(userUUID, err))
+					return
+				}
+				current = event.FullDocument
 			}
-			if err := stream.Decode(&event); err != nil {
-				yield(nil, makeWatchProblem(userUUID, err))
-				return
-			}
-			if !yield(event.FullDocument, nil) {
+			if !yield(current, nil) {
 				return
 			}
 		}

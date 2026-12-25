@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 )
 
@@ -18,6 +19,11 @@ import (
 // it needs all of them.
 var requirements = []Requirement{
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(
+		genroom.RoomService_AddRoom_FullMethodName,
+		genroom.RoomService_EditRoom_FullMethodName,
+		genroom.RoomService_DeleteRoom_FullMethodName,
+	),
 	RequireAtLeastStaff(genuser.UserService_SearchForUser_FullMethodName),
 }
 

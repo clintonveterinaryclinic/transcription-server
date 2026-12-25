@@ -65,10 +65,14 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `ResetPasswordAttempts` | `ADMIN` | Unlocks a user who used the wrong password too many times |
 | | `UpdateUserState` | `ADMIN` | Activates, disables, or deletes a user, and logs them out everywhere |
 | | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
+| `RoomService` | `WatchRooms` | Logged in | Streams every room |
+| | `AddRoom` | `ADMIN` | Adds a room |
+| | `EditRoom` | `ADMIN` | Changes the name or microphone of a room |
+| | `DeleteRoom` | `ADMIN` | Deletes a room from the database |
 
-`WatchSessions` and `WatchMyDetails` are server streams, everything else is unary. All of them have a request in Bruno.
+`WatchSessions`, `WatchMyDetails`, and `WatchRooms` are server streams, everything else is unary. All of them have a request in Bruno.
 
-Update requests only change the fields that are sent. Sending a blank alias removes it.
+Update and edit requests only change the fields that are sent. Sending a blank alias, or an empty microphone for a room, removes it.
 
 ## Users
 **Username:** Unique, and can't be changed. Saved trimmed and in lowercase, so logging in isn't case sensitive.
@@ -94,6 +98,11 @@ A search matches users that have every word somewhere in their username, first n
 
 These fields are saved together in `searchable`. If you change one of them in the database, change `searchable` too.
 
+## Rooms
+Every room has a unique name, and can have one microphone. A microphone can only be in one room, and has to be plugged in when it's chosen. It stays the microphone of that room when it's unplugged later.
+
+Microphones are saved with the UUID of their server, because their own UUID is only unique within it. Microphone servers can't be added with a request yet.
+
 ## Sessions
 Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
 
@@ -116,6 +125,11 @@ Requests that need more than being logged in are listed in `requirements` in `sr
 ```go
 var requirements = []Requirement{
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(
+		genroom.RoomService_AddRoom_FullMethodName,
+		genroom.RoomService_EditRoom_FullMethodName,
+		genroom.RoomService_DeleteRoom_FullMethodName,
+	),
 	RequireAtLeastStaff(genuser.UserService_SearchForUser_FullMethodName),
 }
 ```
@@ -126,11 +140,12 @@ var requirements = []Requirement{
 Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered.
 
 ## Streams
-`WatchSessions` and `WatchMyDetails` send the current state right away, then again every time it changes. They use a MongoDB change stream that only gets changes to that user, which is why MongoDB has to be a replica set.
+`WatchSessions`, `WatchMyDetails`, and `WatchRooms` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` also to the rooms.
 
 - **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
 - **Order of sessions:** The ones that expire first are at the top, then sorted by UUID.
+- **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session, and only needs one change stream for everything.
 - **Limit:** All users together can have `MAX_OPEN_STREAMS` open. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
 
 ## Errors
@@ -144,7 +159,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | Type | Meaning |
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
-| `NOT_FOUND` | The user or session doesn't exist |
+| `NOT_FOUND` | The user, session, room, or microphone doesn't exist |
 | `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken or the user is locked out. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
@@ -153,7 +168,7 @@ Clients use `field` to show a problem next to the right input, so always set it 
 
 - **Names:** The same as the field in the request, so `user_code` is `USER_CODE`. Requests share them: `PASSWORD` is used by `RegisterUser`, `Login`, and `ChangeUserPassword`.
 - **No field:** Leave it out if no single field is the problem, like `SERVER_ERROR` or having too many sessions. `NO_FIELD` is only there because protos need a 0, so never send it.
-- **More than one:** Invalid fields are all returned at once, with a problem for each. The exception is `UserAdmin`, where an invalid `user_uuid` is returned by itself, because people don't type those. If a problem is about a combination of fields, send it once for each of them. For example, a failed login is sent for both `USERNAME` and `PASSWORD`, so nobody can tell which one was wrong.
+- **More than one:** Invalid fields are all returned at once, with a problem for each. The exception is `UserAdmin`, where an invalid `user_uuid` is returned by itself, because people don't type those. The same goes for `room_uuid`. If a problem is about a combination of fields, send it once for each of them. For example, a failed login is sent for both `USERNAME` and `PASSWORD`, so nobody can tell which one was wrong.
 - **In clients:** Show problems without a field, or with one that has no input on the screen, as a general message.
 
 ### Statuses
@@ -168,7 +183,13 @@ Requests that are refused, streams that end, and searches that fail return a gRP
 Database errors are only logged, and never sent to the client.
 
 ## Database
-Everything is in the `users` collection. Its indexes are made when the server starts.
+| Collection | What's in it |
+| --- | --- |
+| `users` | Users, with their sessions |
+| `rooms` | Rooms, and which microphone each one uses |
+| `microphone_servers` | Microphone servers, with the microphones that were available the last time they sent them |
+
+The indexes are made when the server starts.
 
 - Enums are saved as their name, like `"DOCTOR"`, and UUIDs as binary. `src/model/registry.go` does the conversion, so use the Go types in queries, not strings.
 - Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session.
@@ -194,6 +215,7 @@ Everything is set with environment variables, and all of them are required excep
 | `LASTNAME_MIN_LEN`, `LASTNAME_MAX_LEN` | 1, 32 | Length of last names |
 | `ALIAS_MIN_LEN`, `ALIAS_MAX_LEN` | 1, 32 | Length of aliases |
 | `PASSWORD_MIN_LEN`, `PASSWORD_MAX_LEN` | 8, 32 | Length of passwords. bcrypt can't do more than 72. |
+| `ROOM_NAME_MIN_LEN`, `ROOM_NAME_MAX_LEN` | 1, 32 | Length of room names |
 | `USER_CODE_MIN`, `USER_CODE_MAX` | 1, 9999 | Range of user codes |
 | `USER_SEARCH_MAX_RESULTS` | 50 | Max number of users a search returns |
 | `MAX_SESSIONS` | 5 | Max number of sessions per user |
@@ -218,7 +240,7 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./src/...
 ```
-The repository, login, and admin tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, and room tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 

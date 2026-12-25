@@ -8,6 +8,8 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model"
+	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
+	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
 	"github.com/clintonveterinaryclinic/transcription-server/src/service"
@@ -15,11 +17,13 @@ import (
 
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
+	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
 	grpcauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/auth"
 	grpcnoauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/noauth"
+	grpcroom "github.com/clintonveterinaryclinic/transcription-server/src/grpc/room"
 	grpcuser "github.com/clintonveterinaryclinic/transcription-server/src/grpc/user"
 	grpcuseradmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/useradmin"
 	grpcversion "github.com/clintonveterinaryclinic/transcription-server/src/grpc/version"
@@ -34,6 +38,8 @@ func main() {
 
 	db := mongoClient.Database(config.MongoDB)
 	user.ApplyIndexes(context.Background(), db)
+	room.ApplyIndexes(context.Background(), db)
+	microphone.ApplyIndexes(context.Background(), db)
 	if problems := service.MakeFirstAdmin(context.Background(), db, config); problems != nil {
 		log.Abort("Unable to make the first admin: %v", problems)
 	}
@@ -51,6 +57,7 @@ func main() {
 	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: &tools})
 	genuser.RegisterUserAdminServer(server, &grpcuseradmin.Server{Tools: &tools})
 	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: &tools})
+	genroom.RegisterRoomServiceServer(server, &grpcroom.Server{Tools: &tools})
 	genutil.RegisterVersionServer(server, &grpcversion.Server{})
 
 	log.Info("Starting gRPC server")

@@ -15,7 +15,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
+	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
+	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
@@ -47,6 +49,11 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genuser.UserService_WatchMyDetails_FullMethodName:  atLeast(genuser.Privileges_NONE),
 	genuser.UserService_UpdateMyDetails_FullMethodName: atLeast(genuser.Privileges_NONE),
 	genuser.UserService_SearchForUser_FullMethodName:   atLeast(genuser.Privileges_STAFF),
+
+	genroom.RoomService_WatchRooms_FullMethodName: atLeast(genuser.Privileges_NONE),
+	genroom.RoomService_AddRoom_FullMethodName:    atLeast(genuser.Privileges_ADMIN),
+	genroom.RoomService_EditRoom_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
+	genroom.RoomService_DeleteRoom_FullMethodName: atLeast(genuser.Privileges_ADMIN),
 
 	genuser.UserAdmin_SearchForUser_FullMethodName:         atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_RegisterUser_FullMethodName:          atLeast(genuser.Privileges_ADMIN),
@@ -107,6 +114,10 @@ func TestMethodPrivileges(t *testing.T) {
 		}
 		for i := range file.Services().Len() {
 			service := file.Services().Get(i)
+			// Runs on the microphone servers, we are the client
+			if string(service.FullName()) == genmicrophone.MicrophoneService_ServiceDesc.ServiceName {
+				continue
+			}
 			for j := range service.Methods().Len() {
 				methods = append(methods, "/"+string(service.FullName())+"/"+string(service.Methods().Get(j).Name()))
 			}

@@ -263,11 +263,16 @@ func addUserUUIDField(problems *genutil.ProblemList) *genutil.ProblemList {
 // parseUserUUID parses the user_uuid field of a request. The problem is nil if it
 // is valid.
 func parseUserUUID(str string) (uuid.UUID, *genutil.Problem) {
-	userUUID, err := uuid.Parse(str)
+	return parseUUID(genutil.Field_USER_UUID, str)
+}
+
+// parseUUID parses a field of a request. The problem is nil if it is valid.
+func parseUUID(field genutil.Field, str string) (uuid.UUID, *genutil.Problem) {
+	parsed, err := uuid.Parse(str)
 	if err != nil {
-		return uuid.Nil, makeInvalidFieldProblem(genutil.Field_USER_UUID, "Must be a valid UUID")
+		return uuid.Nil, makeInvalidFieldProblem(field, "Must be a valid UUID")
 	}
-	return userUUID, nil
+	return parsed, nil
 }
 
 func makeInvalidFieldProblem(field genutil.Field, message string) *genutil.Problem {
