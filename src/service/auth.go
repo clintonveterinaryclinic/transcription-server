@@ -57,19 +57,19 @@ func SvcLogin(ctx context.Context, db *mongo.Database, req *gennoauth.LoginReque
 func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, username *string, password, device string, userCode *int) (string, *genutil.ProblemList) {
 	var dbUser *user.DBUser = nil
 	var problem *genutil.Problem = nil
-	var publicField string
+	var publicField genutil.Field
 	var hrPublicField string
 
 	// Login with username
 	if username != nil && userCode == nil {
-		publicField = util.FieldUsername
+		publicField = genutil.Field_USERNAME
 		hrPublicField = "username"
 		dbUser, problem = repository.FindByUsername(ctx, db, user.NormalizeUsername(*username))
 	}
 
 	// Login with usercode
 	if userCode != nil && username == nil {
-		publicField = util.FieldUserCode
+		publicField = genutil.Field_USER_CODE
 		hrPublicField = "user code"
 		dbUser, problem = repository.FindByUserCode(ctx, db, *userCode)
 	}
@@ -167,7 +167,7 @@ func GetUserFromSessionToken(ctx context.Context, db *mongo.Database, unhashedSe
 	return dbUser, hashedToken, problem
 }
 
-func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.ProblemList {
+func makeInvalidCredsProblemList(publicField genutil.Field, hrPublicField string) *genutil.ProblemList {
 	uname := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
 		Field:       new(publicField),
@@ -175,7 +175,7 @@ func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.Pro
 	}
 	pass := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
-		Field:       new(util.FieldPassword),
+		Field:       new(genutil.Field_PASSWORD),
 		Message:     "Invalid " + hrPublicField + " or password",
 	}
 
@@ -192,12 +192,12 @@ func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.Pro
 func makeMissingUsernameUsercodeProblemList() *genutil.ProblemList {
 	uname := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
-		Field:       new(util.FieldUsername),
+		Field:       new(genutil.Field_USERNAME),
 		Message:     "Must enter username or user code, but not both",
 	}
 	pass := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
-		Field:       new(util.FieldUserCode),
+		Field:       new(genutil.Field_USER_CODE),
 		Message:     "Must enter username or user code, but not both",
 	}
 
@@ -302,7 +302,7 @@ func SvcLogoutSomewhere(ctx context.Context, db *mongo.Database, userUUID uuid.U
 		return &genauth.LogoutSomewhereResponse{Problem: &genutil.Problem{
 			ProblemType: genutil.ProblemType_INVALID_INPUT,
 			Message:     "Must be a valid UUID",
-			Field:       new(util.FieldSessionUUID),
+			Field:       new(genutil.Field_SESSION_UUID),
 		}}
 	}
 
@@ -311,7 +311,7 @@ func SvcLogoutSomewhere(ctx context.Context, db *mongo.Database, userUUID uuid.U
 		problem = &genutil.Problem{
 			ProblemType: genutil.ProblemType_NOT_FOUND,
 			Message:     "Session not found",
-			Field:       new(util.FieldSessionUUID),
+			Field:       new(genutil.Field_SESSION_UUID),
 		}
 	}
 	return &genauth.LogoutSomewhereResponse{Problem: problem}

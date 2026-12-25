@@ -191,12 +191,12 @@ func TestRegisterUserDuplicates(t *testing.T) {
 		name        string
 		dbUser      user.DBUser
 		problemType genutil.ProblemType
-		field       string
+		field       genutil.Field
 	}{
-		{"username", sameUsername, genutil.ProblemType_UNAVAILABLE, "username"},
-		{"user code", sameCode, genutil.ProblemType_UNAVAILABLE, "user_code"},
+		{"username", sameUsername, genutil.ProblemType_UNAVAILABLE, genutil.Field_USERNAME},
+		{"user code", sameCode, genutil.ProblemType_UNAVAILABLE, genutil.Field_USER_CODE},
 		// The client doesn't choose the uuid, so this one is our fault
-		{"uuid", sameUUID, genutil.ProblemType_SERVER_ERROR, ""},
+		{"uuid", sameUUID, genutil.ProblemType_SERVER_ERROR, genutil.Field_NO_FIELD},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			problems := RegisterUser(t.Context(), db, test.dbUser).GetProblems()
@@ -204,7 +204,7 @@ func TestRegisterUserDuplicates(t *testing.T) {
 				t.Fatalf("got %d problems, want 1: %v", len(problems), problems)
 			}
 			if got := problems[0]; got.GetProblemType() != test.problemType || got.GetField() != test.field {
-				t.Errorf("got %v, want %v on field %q", got, test.problemType, test.field)
+				t.Errorf("got %v, want %v on field %s", got, test.problemType, test.field)
 			}
 		})
 	}
@@ -706,7 +706,7 @@ func TestAdminUpdates(t *testing.T) {
 		}
 
 		admin := addUser("admin", new(genuser.Privileges_ADMIN))
-		if problem := ChangeUserPassword(t.Context(), db, admin.UUID, "new hash"); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE || problem.GetField() != "password" {
+		if problem := ChangeUserPassword(t.Context(), db, admin.UUID, "new hash"); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE || problem.GetField() != genutil.Field_PASSWORD {
 			t.Errorf("admin: got %v", problem)
 		}
 		checkSaved(t, admin)

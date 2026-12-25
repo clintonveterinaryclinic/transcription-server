@@ -125,8 +125,29 @@ New requests need a session by default. The exceptions are in `isPublic` in `src
 - **Limit:** All users together can have `MAX_OPEN_STREAMS` open. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
 
 ## Errors
-Most problems are sent in the response as a `Problem`, with a type, a message that can be shown to the user, and the field it's about if there is one. Invalid fields are all returned at once. If the type is `SERVER_ERROR`, then something is wrong on our side, usually the database.
+Most problems are sent in the response as a `Problem`, from `util/problem.proto`:
+| Part | Purpose |
+| --- | --- |
+| `problem_type` | What kind of problem it is |
+| `message` | Can be shown to the user |
+| `field` | The field of the request it's about, as a `Field` enum. Not set if it isn't about one. |
 
+| Type | Meaning |
+| --- | --- |
+| `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
+| `NOT_FOUND` | The user or session doesn't exist |
+| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken or the user is locked out. |
+| `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
+
+### Fields
+Clients use `field` to show a problem next to the right input, so always set it if the problem is about something in the request.
+
+- **Names:** The same as the field in the request, so `user_code` is `USER_CODE`. Requests share them: `PASSWORD` is used by `Register`, `Login`, and `ChangeUserPassword`.
+- **No field:** Leave it out if no single field is the problem, like `SERVER_ERROR` or having too many sessions. `NO_FIELD` is only there because protos need a 0, so never send it.
+- **More than one:** Invalid fields are all returned at once, with a problem for each. The exception is `UserAdmin`, where an invalid `user_uuid` is returned by itself, because people don't type those. If a problem is about a combination of fields, send it once for each of them. For example, a failed login is sent for both `USERNAME` and `PASSWORD`, so nobody can tell which one was wrong.
+- **In clients:** Show problems without a field, or with one that has no input on the screen, as a general message.
+
+### Statuses
 Requests that are refused, streams that end, and searches that fail return a gRPC status instead:
 | Status | Meaning |
 | --- | --- |
@@ -184,7 +205,7 @@ There are no tests for the rest of logging in, the handlers, or the session and 
 ## Adding a request
 1. Add it to a proto in `local-dev/proto`, and run `apply` to regenerate the Go code.
 2. Add the query to `src/repository`, the logic to `src/service`, and the handler to `src/grpc`.
-3. If a problem can be about a new field, add its name to `src/util/fields.go`. It has to match the proto.
+3. If a problem can be about a new field, add it to `Field` in `util/problem.proto`. See [Fields](#fields).
 4. If it's a new service, register it in `main.go`.
 5. Add a request to `local-dev/bruno`, and describe it in its docs.
 6. Update the table in [Requests](#requests).

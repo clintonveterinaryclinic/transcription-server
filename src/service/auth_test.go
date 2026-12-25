@@ -19,6 +19,7 @@ import (
 
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
+	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
 
 // TestPasswordAttempts checks that users are locked out after too many wrong
@@ -65,7 +66,7 @@ func TestPasswordAttempts(t *testing.T) {
 		}
 		return response.GetProblems().GetProblems()[0].GetMessage()
 	}
-	wrong := makeInvalidCredsProblemList("username", "username").Problems[0].Message
+	wrong := makeInvalidCredsProblemList(genutil.Field_USERNAME, "username").Problems[0].Message
 	locked := makeLockedOutProblemList().Problems[0].Message
 	notActive := makeNotActiveProblemList().Problems[0].Message
 	expect := func(t *testing.T, name, got, want string) {

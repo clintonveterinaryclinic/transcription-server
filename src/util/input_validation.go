@@ -8,7 +8,7 @@ import (
 )
 
 // Caller should trim spaces from the string.
-func GetNormalFieldStrRangeProblem(field, str string, maxLen, minLen int, required bool) *genutil.Problem {
+func GetNormalFieldStrRangeProblem(field genutil.Field, str string, maxLen, minLen int, required bool) *genutil.Problem {
 
 	if len(str) == 0 {
 		if required {
@@ -33,7 +33,7 @@ func GetNormalFieldStrRangeProblem(field, str string, maxLen, minLen int, requir
 	return nil
 }
 
-func GetNormalFieldIntRangeProblem(field string, num, maxSize, minSize int) *genutil.Problem {
+func GetNormalFieldIntRangeProblem(field genutil.Field, num, maxSize, minSize int) *genutil.Problem {
 	if num < minSize {
 		return makeInvalidInputProblem(field, "Must be at least "+strconv.Itoa(minSize))
 	}
@@ -43,7 +43,7 @@ func GetNormalFieldIntRangeProblem(field string, num, maxSize, minSize int) *gen
 	return nil
 }
 
-func makeInvalidInputProblem(field, message string) *genutil.Problem {
+func makeInvalidInputProblem(field genutil.Field, message string) *genutil.Problem {
 	return &genutil.Problem{
 		ProblemType: *genutil.ProblemType_INVALID_INPUT.Enum(),
 		Field:       new(field),

@@ -126,7 +126,7 @@ func SvcUpdateUserState(ctx context.Context, db *mongo.Database, admin *user.DBU
 	}
 	// Clients can also send numbers that aren't in the enum
 	if _, known := genuser.State_name[int32(req.GetState())]; req.State == nil || !known {
-		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem(util.FieldState, "Must be a valid state"))}}
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem(genutil.Field_STATE, "Must be a valid state"))}}
 	}
 
 	current, problem := repository.FindUserByUUID(ctx, db, userUUID)
@@ -172,7 +172,7 @@ func SvcUpdateUserPermissions(ctx context.Context, db *mongo.Database, admin *us
 	}
 	// Clients can also send numbers that aren't in the enum
 	if _, known := genuser.Privileges_name[int32(req.GetPrivileges())]; req.Privileges == nil || !known {
-		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem(util.FieldPrivileges, "Must be valid privileges"))}}
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem(genutil.Field_PRIVILEGES, "Must be valid privileges"))}}
 	}
 
 	updated, problem := repository.UpdateUserPrivileges(ctx, db, userUUID, req.GetPrivileges())
@@ -189,12 +189,12 @@ func makeUserProblemList(problem *genutil.Problem) *genutil.ProblemList {
 	return addUserUUIDField(util.ProblemToProblemList(problem))
 }
 
-// addUserUUIDField sets the field to user_uuid if the user wasn't found. The
+// addUserUUIDField sets the field to USER_UUID if the user wasn't found. The
 // repository doesn't, because it doesn't know if the UUID came from the request.
 func addUserUUIDField(problems *genutil.ProblemList) *genutil.ProblemList {
 	for _, problem := range problems.GetProblems() {
 		if problem.GetProblemType() == genutil.ProblemType_NOT_FOUND && problem.Field == nil {
-			problem.Field = new(util.FieldUserUUID)
+			problem.Field = new(genutil.Field_USER_UUID)
 		}
 	}
 	return problems
@@ -205,12 +205,12 @@ func addUserUUIDField(problems *genutil.ProblemList) *genutil.ProblemList {
 func parseUserUUID(str string) (uuid.UUID, *genutil.Problem) {
 	userUUID, err := uuid.Parse(str)
 	if err != nil {
-		return uuid.Nil, makeInvalidFieldProblem(util.FieldUserUUID, "Must be a valid UUID")
+		return uuid.Nil, makeInvalidFieldProblem(genutil.Field_USER_UUID, "Must be a valid UUID")
 	}
 	return userUUID, nil
 }
 
-func makeInvalidFieldProblem(field, message string) *genutil.Problem {
+func makeInvalidFieldProblem(field genutil.Field, message string) *genutil.Problem {
 	return &genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
 		Message:     message,

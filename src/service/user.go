@@ -131,7 +131,7 @@ func getUniquenessProblems(ctx context.Context, db *mongo.Database, dbUser *user
 		problems.Problems = append(problems.Problems, &genutil.Problem{
 			ProblemType: genutil.ProblemType_UNAVAILABLE,
 			Message:     "Username is already taken",
-			Field:       new(util.FieldUsername),
+			Field:       new(genutil.Field_USERNAME),
 		})
 	}
 
@@ -144,7 +144,7 @@ func getUniquenessProblems(ctx context.Context, db *mongo.Database, dbUser *user
 			problems.Problems = append(problems.Problems, &genutil.Problem{
 				ProblemType: genutil.ProblemType_UNAVAILABLE,
 				Message:     "User code is already taken",
-				Field:       new(util.FieldUserCode),
+				Field:       new(genutil.Field_USER_CODE),
 			})
 		}
 	}

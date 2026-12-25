@@ -43,19 +43,19 @@ func TestUserNotFoundField(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		problems *genutil.ProblemList
-		field    string
+		field    genutil.Field
 	}{
-		{"UpdateUser", SvcUpdateUser(ctx, db, admin, &genuser.UpdateUserRequest{UserUuid: id, FirstName: new("Thomas")}).GetProblems(), "user_uuid"},
-		{"ChangeUserPassword", SvcChangeUserPassword(ctx, db, admin, &genuser.ChangeUserPasswordRequest{UserUuid: id, Password: "Passw0rd!"}).GetProblems(), "user_uuid"},
-		{"ResetPasswordAttempts", SvcResetPasswordAttempts(ctx, db, admin, &genuser.ResetPasswordAttemptsRequest{UserUuid: id}).GetProblems(), "user_uuid"},
-		{"UpdateUserState", SvcUpdateUserState(ctx, db, admin, &genuser.UpdateUserStateRequest{UserUuid: id, State: new(genuser.State_ACTIVE)}).GetProblems(), "user_uuid"},
-		{"UpdateUserPermissions", SvcUpdateUserPermissions(ctx, db, admin, &genuser.UpdateUserPermissionsRequest{UserUuid: id, Privileges: new(genuser.Privileges_STAFF)}).GetProblems(), "user_uuid"},
+		{"UpdateUser", SvcUpdateUser(ctx, db, admin, &genuser.UpdateUserRequest{UserUuid: id, FirstName: new("Thomas")}).GetProblems(), genutil.Field_USER_UUID},
+		{"ChangeUserPassword", SvcChangeUserPassword(ctx, db, admin, &genuser.ChangeUserPasswordRequest{UserUuid: id, Password: "Passw0rd!"}).GetProblems(), genutil.Field_USER_UUID},
+		{"ResetPasswordAttempts", SvcResetPasswordAttempts(ctx, db, admin, &genuser.ResetPasswordAttemptsRequest{UserUuid: id}).GetProblems(), genutil.Field_USER_UUID},
+		{"UpdateUserState", SvcUpdateUserState(ctx, db, admin, &genuser.UpdateUserStateRequest{UserUuid: id, State: new(genuser.State_ACTIVE)}).GetProblems(), genutil.Field_USER_UUID},
+		{"UpdateUserPermissions", SvcUpdateUserPermissions(ctx, db, admin, &genuser.UpdateUserPermissionsRequest{UserUuid: id, Privileges: new(genuser.Privileges_STAFF)}).GetProblems(), genutil.Field_USER_UUID},
 		// The user doesn't send their own uuid
-		{"UpdateMyDetails", SvcUpdateMyDetails(ctx, db, missing, &genuser.UpdateMyDetailsRequest{FirstName: new("Thomas")}).GetProblems(), ""},
+		{"UpdateMyDetails", SvcUpdateMyDetails(ctx, db, missing, &genuser.UpdateMyDetailsRequest{FirstName: new("Thomas")}).GetProblems(), genutil.Field_NO_FIELD},
 	} {
 		problems := test.problems.GetProblems()
 		if len(problems) != 1 || problems[0].GetProblemType() != genutil.ProblemType_NOT_FOUND || problems[0].GetField() != test.field {
-			t.Errorf("%s: got %v, want NOT_FOUND on field %q", test.name, problems, test.field)
+			t.Errorf("%s: got %v, want NOT_FOUND on field %s", test.name, problems, test.field)
 		}
 	}
 }
