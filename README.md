@@ -165,7 +165,7 @@ Everything is in the `users` collection. Its indexes are made when the server st
 - Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session.
 
 ## Configuration
-Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`. The ones for development are in `local-dev/env`.
+Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP` and `MONGO_DIRECT`. The ones for development are in `local-dev/env`.
 
 | Variable | Development | Purpose |
 | --- | --- | --- |
@@ -173,6 +173,7 @@ Everything is set with environment variables, and all of them are required excep
 | `SERVER_GRPC_IP` | | IP to listen on. All of them if it isn't set. |
 | `MONGO_REPLICA_URIS` | mongodb:27017 | Comma separated `host:port` list |
 | `MONGO_REPLICA_SET` | rs0 | Name of the replica set |
+| `MONGO_DIRECT` | | `true` to only connect to the host in `MONGO_REPLICA_URIS`, see [below](#running-outside-of-the-dev-container). Needs exactly one host. |
 | `MONGO_DB` | transcription | Name of the database |
 | `MONGO_INITDB_ROOT_USERNAME` | See `db.env` | Username for MongoDB |
 | `MONGO_INITDB_ROOT_PASSWORD` | See `db.env` | Password for MongoDB |
@@ -191,6 +192,15 @@ Everything is set with environment variables, and all of them are required excep
 | `SESSION_LENGTH_SECONDS` | 604800 | How long a session lasts, 7 days |
 | `WATCH_SESSIONS_POLLING_PERIOD_S` | 1 | How often `WatchSessions` removes expired sessions |
 | `MAX_OPEN_STREAMS` | 500 | Max number of open streams, from all users together |
+
+### Running outside of the dev container
+MongoDB is forwarded to port 8050, but the replica set tells clients to connect to `mongodb:27017`, which only exists inside of Docker. `MONGO_DIRECT` ignores that and stays on the host you give it:
+```
+set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
+export MONGO_REPLICA_URIS=127.0.0.1:8050 MONGO_DIRECT=true SERVER_GRPC_IP=127.0.0.1 SERVER_GRPC_PORT=8081
+go run .
+```
+Stop the dev container first, because it uses port 8081 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
 
 ## Tests
 Run these in a dev container terminal, with the databases started:

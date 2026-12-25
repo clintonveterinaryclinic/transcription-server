@@ -35,6 +35,7 @@ func GetClient(config *config.ServerConfig, registry *bson.Registry) *mongo.Clie
 	client, err := mongo.Connect(options.Client().
 		SetHosts(config.MongoHosts).
 		SetReplicaSet(config.MongoReplicaSet).
+		SetDirect(config.MongoDirect).
 		SetRegistry(registry).
 		// A change stream keeps a connection busy the whole time it's open, so
 		// have enough that streams can't slow down the other requests

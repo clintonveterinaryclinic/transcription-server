@@ -23,6 +23,10 @@ type ServerConfig struct {
 	MongoPassword           string   `env:"MONGO_INITDB_ROOT_PASSWORD,required" json:"-"` // kept out of the logs
 	MongoPingTimeoutSeconds int      `env:"MONGO_PING_TIMEOUT_SECONDS,required"`
 
+	// Only use the host in MongoHosts, instead of the ones the replica set says it
+	// has. For development outside of Docker, where those can't be reached.
+	MongoDirect bool `env:"MONGO_DIRECT"`
+
 	// Input validation ranges, all inclusive.
 	// String lengths
 	UsernameMinLen  int `env:"USERNAME_MIN_LEN,required"`
