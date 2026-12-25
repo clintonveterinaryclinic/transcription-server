@@ -11,14 +11,20 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 )
+
+// BackendPackages is what the names of the services on our other servers, like the
+// microphone servers, start with. We are only their client, so never register one.
+const BackendPackages = "cvc.transcription.backend."
 
 // Which methods need more than being logged in. If a method is in more than one,
 // it needs all of them.
 var requirements = []Requirement{
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(
 		genroom.RoomService_AddRoom_FullMethodName,
 		genroom.RoomService_EditRoom_FullMethodName,

@@ -53,18 +53,28 @@ func main() {
 		grpc.ChainUnaryInterceptor(grpcimpl.UnaryInterceptors(db)...),
 		grpc.ChainStreamInterceptor(grpcimpl.StreamInterceptors(db, config.MaxOpenStreams)...),
 	)
-	gennoauth.RegisterNoAuthServer(server, &grpcnoauth.Server{Tools: &tools})
-	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: &tools})
-	genuser.RegisterUserAdminServer(server, &grpcuseradmin.Server{Tools: &tools})
-	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: &tools})
-	genroom.RegisterRoomServiceServer(server, &grpcroom.Server{Tools: &tools})
-	genutil.RegisterVersionServer(server, &grpcversion.Server{})
+	registerServices(server, &tools)
 
 	log.Info("Starting gRPC server")
 	if err := server.Serve(*listener); err != nil {
 		log.Error("Problem starting gRPC server:")
 		log.Abort("%v", err)
 	}
+}
+
+// registerServices adds every service that clients can use.
+//
+// # Parameters
+//
+//   - server:
+//   - tools:
+func registerServices(server *grpc.Server, tools *grpcimpl.Tools) {
+	gennoauth.RegisterNoAuthServer(server, &grpcnoauth.Server{Tools: tools})
+	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: tools})
+	genuser.RegisterUserAdminServer(server, &grpcuseradmin.Server{Tools: tools})
+	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: tools})
+	genroom.RegisterRoomServiceServer(server, &grpcroom.Server{Tools: tools})
+	genutil.RegisterVersionServer(server, &grpcversion.Server{})
 }
 
 // makeListener

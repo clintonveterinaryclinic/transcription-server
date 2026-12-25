@@ -115,7 +115,7 @@ Every room has a unique name, and can have one microphone. Staff, doctors, and a
 **Deleting:** Permanent, unlike users. A recording will copy the name of its room when it starts, so old recordings still show where they were made.
 
 ## Microphone servers
-Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client: it will connect to each of them, and save which microphones they have. **That isn't written yet**, and neither are the requests to add them. For now there is only the model, in `src/model/microphone`.
+Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client, and uses the requests in `local-dev/proto/cvc/transcription/backend/microphone`. It will connect to each of them, and save which microphones they have. **That isn't written yet**, and neither are the requests to add them. For now there is only the model, in `src/model/microphone`.
 
 | Field | Purpose |
 | --- | --- |
@@ -123,6 +123,10 @@ Computers with microphones, that run [transcription-microphone](https://github.c
 | `name` | Human readable. Unique. |
 | `url` | Where to connect to it, like `http://10.0.0.5:50051` or `https://microphones.example.com`. Unique. `https` will use TLS. |
 | `microphones` | The ones that were available the last time it sent them, each with a `microphone_uuid`, `port`, and `name`. Replaced as a whole every time. |
+
+Clients never connect to a microphone server themselves. Admins use `MicrophoneAdmin`, and this server passes it on. For now that only has `UpdateMicrophoneSettings`, for the gain, high pass, and low pass of a microphone. **It isn't written yet**, so it returns `Unimplemented`.
+
+Services in `backend` are never registered here. `TestBackendIsSeparate` in `main_test.go` checks that.
 
 The UUID of a microphone is made from the port it's plugged into, so a broken one can be replaced without changing the room.
 
@@ -148,6 +152,7 @@ Requests that need more than being logged in are listed in `requirements` in `sr
 ```go
 var requirements = []Requirement{
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(
 		genroom.RoomService_AddRoom_FullMethodName,
 		genroom.RoomService_EditRoom_FullMethodName,
@@ -299,7 +304,7 @@ Caddy gets the certificate by itself. Clients then connect to `https://transcrip
 Run these in a dev container terminal, with the databases started:
 ```
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
-go test ./src/...
+go test ./...
 ```
 The repository, login, admin, search, and room tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
@@ -316,7 +321,7 @@ There are no tests for the rest of logging in, the handlers, or the session inte
 6. Add a request to `local-dev/bruno`, and describe it in its docs.
 7. Update the table in [Requests](#requests).
 
-Requests need a session unless you add them to `isPublic`. Everyone who is logged in can use them, unless you add them to `requirements` or they are in `UserAdmin`. See [Permissions](#permissions).
+Requests need a session unless you add them to `isPublic`. Everyone who is logged in can use them, unless you add them to `requirements` or they are in `UserAdmin` or `MicrophoneAdmin`. See [Permissions](#permissions).
 
 `local-dev` is its own repo, so commit and push the changes there too.
 

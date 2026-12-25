@@ -62,6 +62,8 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genuser.UserAdmin_ResetPasswordAttempts_FullMethodName: atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_UpdateUserState_FullMethodName:       atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_UpdateUserPermissions_FullMethodName: atLeast(genuser.Privileges_ADMIN),
+
+	genmicrophone.MicrophoneAdmin_UpdateMicrophoneSettings_FullMethodName: atLeast(genuser.Privileges_ADMIN),
 }
 
 // A stream that only has a context
@@ -109,15 +111,12 @@ func call(t *testing.T, r Requirement, ctx context.Context, method string) codes
 func TestMethodPrivileges(t *testing.T) {
 	var methods []string
 	protoregistry.GlobalFiles.RangeFiles(func(file protoreflect.FileDescriptor) bool {
-		if !strings.HasPrefix(string(file.Package()), "cvc.transcription.") {
+		// The ones in backend run on other servers, we are only their client
+		if name := string(file.Package()); !strings.HasPrefix(name, "cvc.transcription.") || strings.HasPrefix(name, BackendPackages) {
 			return true
 		}
 		for i := range file.Services().Len() {
 			service := file.Services().Get(i)
-			// Runs on the microphone servers, we are the client
-			if string(service.FullName()) == genmicrophone.MicrophoneService_ServiceDesc.ServiceName {
-				continue
-			}
 			for j := range service.Methods().Len() {
 				methods = append(methods, "/"+string(service.FullName())+"/"+string(service.Methods().Get(j).Name()))
 			}
