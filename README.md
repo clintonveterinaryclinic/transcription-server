@@ -72,7 +72,7 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `ResetPasswordAttempts` | `ADMIN` | Unlocks a user who used the wrong password too many times |
 | | `UpdateUserState` | `ADMIN` | Activates, disables, or deletes a user, and logs them out everywhere |
 | | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
-| `RoomService` | `WatchRooms` | Logged in | Streams every room |
+| `RoomService` | `WatchRooms` | `STAFF` | Streams every room |
 | | `AddRoom` | `ADMIN` | Adds a room |
 | | `EditRoom` | `ADMIN` | Changes the name or microphone of a room |
 | | `DeleteRoom` | `ADMIN` | Deletes a room from the database |
@@ -108,7 +108,7 @@ A search looks at every user, because a normal index can't find the middle of a 
 These fields are saved together in `searchable`. If you change one of them in the database, change `searchable` too.
 
 ## Rooms
-Every room has a unique name, and can have one microphone. Everyone who is logged in can see the rooms, but only admins can change them. They are sorted by name, with Exam 2 before Exam 10.
+Every room has a unique name, and can have one microphone. Staff, doctors, and admins can see the rooms, but only admins can change them. They are sorted by name, with Exam 2 before Exam 10.
 
 **Microphone:** Can only be in one room, and has to be plugged in when it's chosen. It stays the microphone of that room when it's unplugged later. A room saves the UUID of the microphone and of its server, because two servers can have a microphone with the same UUID.
 
@@ -153,14 +153,17 @@ var requirements = []Requirement{
 		genroom.RoomService_EditRoom_FullMethodName,
 		genroom.RoomService_DeleteRoom_FullMethodName,
 	),
-	RequireAtLeastStaff(genuser.UserService_SearchForUser_FullMethodName),
+	RequireAtLeastStaff(
+		genuser.UserService_SearchForUser_FullMethodName,
+		genroom.RoomService_WatchRooms_FullMethodName,
+	),
 }
 ```
 - **`RequireAtLeastStaff`** also allows everyone higher, so doctors and admins too. There is one for `Guest`, `Staff`, `Doctor`, and `Admin`. Use these unless you have a reason not to.
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
 - `allOf` is every request of a service, including ones that are added later.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms` does that with `PermissionDenied`.
 
 ## Streams
 `WatchSessions`, `WatchMyDetails`, and `WatchRooms` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` also to the rooms.

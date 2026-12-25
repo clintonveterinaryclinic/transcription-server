@@ -151,9 +151,8 @@ func TestWatchRooms(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	// Doesn't need any privileges
 	session := user.Session{UUID: uuid.New(), HashedSessionToken: "token", Expiration: time.Now().Unix() + 60}
-	neo := user.DBUser{UUID: uuid.New(), Username: "neo", State: genuser.State_ACTIVE, Sessions: []user.Session{session}}
+	neo := user.DBUser{UUID: uuid.New(), Username: "neo", State: genuser.State_ACTIVE, Privileges: new(genuser.Privileges_STAFF), Sessions: []user.Session{session}}
 	if problems := repository.RegisterUser(ctx, db, neo); problems != nil {
 		t.Fatal(problems)
 	}
@@ -200,5 +199,48 @@ func TestWatchRooms(t *testing.T) {
 	})
 	if status.Code(err) != codes.Unauthenticated || step != 4 {
 		t.Errorf("ended after %d steps with %v", step, err)
+	}
+}
+
+// TestWatchRoomsPrivileges checks that the stream ends when the privileges of the
+// user are lowered below STAFF, but not when they stay high enough
+//
+// # Parameters
+//
+//   - t:
+func TestWatchRoomsPrivileges(t *testing.T) {
+	db := mongotest.NewDB(t)
+	room.ApplyIndexes(t.Context(), db)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	session := user.Session{UUID: uuid.New(), HashedSessionToken: "token", Expiration: time.Now().Unix() + 60}
+	neo := user.DBUser{UUID: uuid.New(), Username: "neo", State: genuser.State_ACTIVE, Privileges: new(genuser.Privileges_DOCTOR), Sessions: []user.Session{session}}
+	if problems := repository.RegisterUser(ctx, db, neo); problems != nil {
+		t.Fatal(problems)
+	}
+	lowerTo := func(privileges genuser.Privileges) {
+		if _, problem := repository.UpdateUserPrivileges(ctx, db, neo.UUID, privileges); problem != nil {
+			t.Fatal(problem)
+		}
+	}
+
+	sent := 0
+	err := SvcWatchRooms(ctx, db, &neo, "token", func(*genroom.WatchRoomsResponse) error {
+		sent++
+		switch sent {
+		case 1:
+			// Still allowed, so the new room has to be sent
+			lowerTo(genuser.Privileges_STAFF)
+			if added := SvcAddRoom(ctx, db, &neo, &genroom.AddRoomRequest{Name: "Exam 1"}); added.GetRoom() == nil {
+				t.Fatal(added)
+			}
+		case 2:
+			lowerTo(genuser.Privileges_GUEST)
+		}
+		return nil
+	})
+	if status.Code(err) != codes.PermissionDenied || sent != 2 {
+		t.Errorf("ended after sending %d times with %v", sent, err)
 	}
 }

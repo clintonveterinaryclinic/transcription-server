@@ -50,7 +50,7 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genuser.UserService_UpdateMyDetails_FullMethodName: atLeast(genuser.Privileges_NONE),
 	genuser.UserService_SearchForUser_FullMethodName:   atLeast(genuser.Privileges_STAFF),
 
-	genroom.RoomService_WatchRooms_FullMethodName: atLeast(genuser.Privileges_NONE),
+	genroom.RoomService_WatchRooms_FullMethodName: atLeast(genuser.Privileges_STAFF),
 	genroom.RoomService_AddRoom_FullMethodName:    atLeast(genuser.Privileges_ADMIN),
 	genroom.RoomService_EditRoom_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
 	genroom.RoomService_DeleteRoom_FullMethodName: atLeast(genuser.Privileges_ADMIN),

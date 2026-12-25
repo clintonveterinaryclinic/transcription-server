@@ -24,7 +24,10 @@ var requirements = []Requirement{
 		genroom.RoomService_EditRoom_FullMethodName,
 		genroom.RoomService_DeleteRoom_FullMethodName,
 	),
-	RequireAtLeastStaff(genuser.UserService_SearchForUser_FullMethodName),
+	RequireAtLeastStaff(
+		genuser.UserService_SearchForUser_FullMethodName,
+		genroom.RoomService_WatchRooms_FullMethodName,
+	),
 }
 
 // UnaryInterceptors gets everything that runs before a normal request, in order.

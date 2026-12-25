@@ -18,11 +18,13 @@ import (
 	"google.golang.org/grpc/status"
 
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
+	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
 
 // SvcWatchRooms sends every room, and sends them again every time one changes.
-// Blocks until the stream ends.
+// Ends the stream if the user is no longer at least STAFF, because the interceptor
+// only checks that when it starts. Blocks until the stream ends.
 //
 // # Parameters
 //
@@ -36,7 +38,10 @@ import (
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
 func SvcWatchRooms(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(*genroom.WatchRoomsResponse) error) error {
-	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(ctx context.Context, _ *user.DBUser) (*genroom.WatchRoomsResponse, error) {
+	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(ctx context.Context, current *user.DBUser) (*genroom.WatchRoomsResponse, error) {
+		if !current.HasPrivileges(genuser.Privileges_STAFF) {
+			return nil, status.Error(codes.PermissionDenied, "Only staff, doctors, and admins can do this")
+		}
 		rooms, problem := repository.GetRooms(ctx, db)
 		if problem != nil {
 			return nil, status.Error(codes.Unavailable, problem.GetMessage())
