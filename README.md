@@ -1,12 +1,14 @@
 # Transcription Server
 Server for interacting with users and coordinating recordings and transcriptions. Written in Go, using gRPC and MongoDB.
 
-Users, logging in, and sessions are done. Recordings and transcriptions aren't written yet.
+Users, logging in, sessions, and rooms are done. Microphone servers can be stored, but not added or connected to yet. Recordings and transcriptions aren't written yet, see [What's next](#whats-next).
 
 - [Getting started](#getting-started)
 - [Project layout](#project-layout)
 - [Requests](#requests)
 - [Users](#users)
+- [Rooms](#rooms)
+- [Microphone servers](#microphone-servers)
 - [Sessions](#sessions)
 - [Streams](#streams)
 - [Errors](#errors)
@@ -16,6 +18,7 @@ Users, logging in, and sessions are done. Recordings and transcriptions aren't w
 - [Tests](#tests)
 - [Adding a request](#adding-a-request)
 - [Known limitations](#known-limitations)
+- [What's next](#whats-next)
 
 ## Getting started
 ```
@@ -105,9 +108,23 @@ A search looks at every user, because a normal index can't find the middle of a 
 These fields are saved together in `searchable`. If you change one of them in the database, change `searchable` too.
 
 ## Rooms
-Every room has a unique name, and can have one microphone. A microphone can only be in one room, and has to be plugged in when it's chosen. It stays the microphone of that room when it's unplugged later.
+Every room has a unique name, and can have one microphone. Everyone who is logged in can see the rooms, but only admins can change them. They are sorted by name, with Exam 2 before Exam 10.
 
-Microphones are saved with the UUID of their server, because their own UUID is only unique within it. Microphone servers can't be added with a request yet.
+**Microphone:** Can only be in one room, and has to be plugged in when it's chosen. It stays the microphone of that room when it's unplugged later. A room saves the UUID of the microphone and of its server, because two servers can have a microphone with the same UUID.
+
+**Deleting:** Permanent, unlike users. A recording will copy the name of its room when it starts, so old recordings still show where they were made.
+
+## Microphone servers
+Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client: it will connect to each of them, and save which microphones they have. **That isn't written yet**, and neither are the requests to add them. For now there is only the model, in `src/model/microphone`.
+
+| Field | Purpose |
+| --- | --- |
+| `_id` | UUID, generated when the server is added |
+| `name` | Human readable. Unique. |
+| `url` | Where to connect to it, like `http://10.0.0.5:50051` or `https://microphones.example.com`. Unique. `https` will use TLS. |
+| `microphones` | The ones that were available the last time it sent them, each with a `microphone_uuid`, `port`, and `name`. Replaced as a whole every time. |
+
+The UUID of a microphone is made from the port it's plugged into, so a broken one can be replaced without changing the room.
 
 ## Sessions
 Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
@@ -256,7 +273,7 @@ Stop the dev container first, because it uses port 8081 too. Don't use this in p
 
 ## Deploying
 The server doesn't encrypt anything. Without TLS, anyone on the network can read passwords and session tokens. **Don't use it outside of development until all of these are true:**
-- [ ] A proxy that supports gRPC, like nginx or Caddy, is in front of the server and does the TLS.
+- [ ] A proxy that supports gRPC, like [Caddy](#caddy) or nginx, is in front of the server and does the TLS.
 - [ ] Clients connect to the proxy with `https://`. The app only uses TLS if the host starts with that.
 - [ ] The server can't be reached without the proxy. If they are on the same computer, set `SERVER_GRPC_IP=127.0.0.1`. Otherwise, the network between them has to be private and trusted.
 - [ ] The proxy doesn't close quiet streams. They can go hours without sending anything, and nginx stops them after 60 seconds by default (`grpc_read_timeout`).
@@ -265,6 +282,15 @@ The server doesn't encrypt anything. Without TLS, anyone on the network can read
 - [ ] `FIRST_ADMIN_USERNAME` and `FIRST_ADMIN_PASSWORD` are [removed](#making-the-first-admin) after the first start.
 
 To check the first three, connect from another computer. `https://` has to work through the proxy, and the server's own port has to be closed.
+
+### Caddy
+This is enough for a server on the same computer. `h2c` is needed because gRPC only works with HTTP/2:
+```
+transcription.example.com {
+	reverse_proxy h2c://127.0.0.1:50051
+}
+```
+Caddy gets the certificate by itself. Clients then connect to `https://transcription.example.com`.
 
 ## Tests
 Run these in a dev container terminal, with the databases started:
@@ -298,3 +324,10 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The last admin can disable themselves. That can only be undone in the database.
 - One user can use up all the open streams. There is no limit per user.
 - The user code can't be changed after registering, except in the database.
+- A room can't get a microphone yet, because microphone servers can't be added.
+
+## What's next
+1. **Microphone servers:** Requests to add, edit, delete, and watch them, and the connection that keeps their microphones up to date.
+2. **App:** Pages to manage rooms and microphone servers.
+3. **Recordings:** Stream the audio from the microphone of a room and save it, with the name of the room copied into the recording.
+4. **Transcriptions:** Turn recordings into text.
