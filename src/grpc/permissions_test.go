@@ -63,6 +63,10 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genuser.UserAdmin_UpdateUserState_FullMethodName:       atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_UpdateUserPermissions_FullMethodName: atLeast(genuser.Privileges_ADMIN),
 
+	genmicrophone.MicrophoneAdmin_WatchMicrophoneServers_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
+	genmicrophone.MicrophoneAdmin_AddMicrophoneServer_FullMethodName:      atLeast(genuser.Privileges_ADMIN),
+	genmicrophone.MicrophoneAdmin_EditMicrophoneServer_FullMethodName:     atLeast(genuser.Privileges_ADMIN),
+	genmicrophone.MicrophoneAdmin_DeleteMicrophoneServer_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
 	genmicrophone.MicrophoneAdmin_UpdateMicrophoneSettings_FullMethodName: atLeast(genuser.Privileges_ADMIN),
 }
 

@@ -50,6 +50,9 @@ type ServerConfig struct {
 	RoomNameMinLen  int `env:"ROOM_NAME_MIN_LEN,required"`
 	RoomNameMaxLen  int `env:"ROOM_NAME_MAX_LEN,required"`
 
+	MicrophoneServerNameMinLen int `env:"MICROPHONE_SERVER_NAME_MIN_LEN,required"`
+	MicrophoneServerNameMaxLen int `env:"MICROPHONE_SERVER_NAME_MAX_LEN,required"`
+
 	// Numbers
 	UserCodeMin int `env:"USER_CODE_MIN,required"`
 	UserCodeMax int `env:"USER_CODE_MAX,required"` // sent as an int32
@@ -170,6 +173,7 @@ func (c *ServerConfig) getProblems() []string {
 	checkLen("ALIAS", c.AliasMinLen, c.AliasMaxLen, unlimited)
 	checkLen("PASSWORD", c.PasswordMinLen, c.PasswordMaxLen, 72) // bcrypt can't do more
 	checkLen("ROOM_NAME", c.RoomNameMinLen, c.RoomNameMaxLen, unlimited)
+	checkLen("MICROPHONE_SERVER_NAME", c.MicrophoneServerNameMinLen, c.MicrophoneServerNameMaxLen, unlimited)
 	checkRange("USER_CODE", c.UserCodeMin, c.UserCodeMax, math.MaxInt32)
 
 	check("USER_SEARCH_MAX_RESULTS", c.UserSearchMaxResults, 1, unlimited)

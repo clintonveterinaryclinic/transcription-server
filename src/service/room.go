@@ -76,6 +76,7 @@ func SvcAddRoom(ctx context.Context, db *mongo.Database, admin *user.DBUser, req
 	if problem := repository.AddRoom(ctx, db, added); problem != nil {
 		return &genroom.AddRoomResponse{Result: &genroom.AddRoomResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
 	}
+	removeDeletedMicrophone(ctx, db, &added)
 	log.Info("Admin %s added room %s", admin.Username, added.Name)
 	return &genroom.AddRoomResponse{Result: &genroom.AddRoomResponse_Room{Room: added.ToProto()}}
 }
@@ -106,6 +107,9 @@ func SvcEditRoom(ctx context.Context, db *mongo.Database, admin *user.DBUser, re
 	if problem != nil {
 		return &genroom.EditRoomResponse{Result: &genroom.EditRoomResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
 	}
+	if update.Microphone != nil {
+		removeDeletedMicrophone(ctx, db, updated)
+	}
 	log.Info("Admin %s changed room %s", admin.Username, updated.Name)
 	return &genroom.EditRoomResponse{Result: &genroom.EditRoomResponse_Room{Room: updated.ToProto()}}
 }
@@ -133,6 +137,26 @@ func SvcDeleteRoom(ctx context.Context, db *mongo.Database, admin *user.DBUser, 
 	}
 	log.Info("Admin %s deleted room %s", admin.Username, deleted.Name)
 	return &genroom.DeleteRoomResponse{}
+}
+
+// removeDeletedMicrophone removes the microphone of a room that was just saved, if
+// its microphone server was deleted in the meantime. SvcDeleteMicrophoneServer
+// can't do that for a room that wasn't saved yet.
+func removeDeletedMicrophone(ctx context.Context, db *mongo.Database, saved *room.DBRoom) {
+	if saved.Microphone == nil {
+		return
+	}
+	// Also if the client left, otherwise nothing would remove it later
+	ctx = context.WithoutCancel(ctx)
+
+	// Problems are already logged, and the room itself was saved
+	server, problem := repository.FindMicrophoneServerByUUID(ctx, db, saved.Microphone.ServerUUID)
+	if problem != nil || server != nil {
+		return
+	}
+	if repository.RemoveMicrophonesFromRooms(ctx, db, saved.Microphone.ServerUUID) == nil {
+		saved.Microphone = nil
+	}
 }
 
 // makeRoomUpdate makes a valid update from the fields of a request.

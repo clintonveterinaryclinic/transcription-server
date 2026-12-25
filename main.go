@@ -7,6 +7,7 @@ import (
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
+	"github.com/clintonveterinaryclinic/transcription-server/src/microphoneclient"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
@@ -16,12 +17,14 @@ import (
 	"google.golang.org/grpc"
 
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
+	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
 	grpcauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/auth"
+	grpcmicrophoneadmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/microphoneadmin"
 	grpcnoauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/noauth"
 	grpcroom "github.com/clintonveterinaryclinic/transcription-server/src/grpc/room"
 	grpcuser "github.com/clintonveterinaryclinic/transcription-server/src/grpc/user"
@@ -55,6 +58,8 @@ func main() {
 	)
 	registerServices(server, &tools)
 
+	go microphoneclient.KeepConnected(context.Background(), db)
+
 	log.Info("Starting gRPC server")
 	if err := server.Serve(*listener); err != nil {
 		log.Error("Problem starting gRPC server:")
@@ -73,6 +78,7 @@ func registerServices(server *grpc.Server, tools *grpcimpl.Tools) {
 	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: tools})
 	genuser.RegisterUserAdminServer(server, &grpcuseradmin.Server{Tools: tools})
 	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: tools})
+	genmicrophone.RegisterMicrophoneAdminServer(server, &grpcmicrophoneadmin.Server{Tools: tools})
 	genroom.RegisterRoomServiceServer(server, &grpcroom.Server{Tools: tools})
 	genutil.RegisterVersionServer(server, &grpcversion.Server{})
 }

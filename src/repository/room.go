@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
-	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -36,7 +35,7 @@ func GetRooms(ctx context.Context, db *mongo.Database) ([]room.DBRoom, *genutil.
 		err = cursor.All(ctx, &rooms)
 	}
 	if err != nil {
-		return nil, makeRoomServerProblem("Unable to get the rooms", err)
+		return nil, makeServerProblem("Unable to get the rooms", err)
 	}
 	return rooms, nil
 }
@@ -118,33 +117,9 @@ func DeleteRoom(ctx context.Context, db *mongo.Database, roomUUID uuid.UUID) (*r
 		return nil, makeRoomNotFoundProblem()
 	}
 	if err != nil {
-		return nil, makeRoomServerProblem("Unable to delete the room", err)
+		return nil, makeServerProblem("Unable to delete the room", err)
 	}
 	return &deleted, nil
-}
-
-// FindMicrophoneServerByUUID gets a microphone server, with its microphones.
-//
-// # Parameters
-//
-//   - ctx: Context of the request
-//   - db: DB Client
-//   - serverUUID:
-//
-// # Returns
-//
-//   - *microphone.DBMicrophoneServer: Nil if it doesn't exist, or if there was a problem
-//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
-func FindMicrophoneServerByUUID(ctx context.Context, db *mongo.Database, serverUUID uuid.UUID) (*microphone.DBMicrophoneServer, *genutil.Problem) {
-	var found microphone.DBMicrophoneServer
-	err := db.Collection(microphone.Collection).FindOne(ctx, bson.M{"_id": serverUUID}).Decode(&found)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, makeRoomServerProblem("Unable to look up the microphone", err)
-	}
-	return &found, nil
 }
 
 func makeRoomNotFoundProblem() *genutil.Problem {
@@ -166,7 +141,7 @@ func makeSaveRoomProblem(message string, err error) *genutil.Problem {
 	case isDuplicateOf(err, "microphone.microphone_uuid"):
 		field, taken = genutil.Field_MICROPHONE_UUID, "Microphone is already used in another room"
 	default:
-		return makeRoomServerProblem(message, err)
+		return makeServerProblem(message, err)
 	}
 	return &genutil.Problem{
 		ProblemType: genutil.ProblemType_UNAVAILABLE,
@@ -196,8 +171,8 @@ func isDuplicateOf(err error, key string) bool {
 	return false
 }
 
-// makeRoomServerProblem logs a database error, and makes the problem for the client
-func makeRoomServerProblem(message string, err error) *genutil.Problem {
+// makeServerProblem logs a database error, and makes the problem for the client
+func makeServerProblem(message string, err error) *genutil.Problem {
 	// Only log the details, clients shouldn't see database errors
 	log.Error("%s:", message)
 	log.Error("%v", err)

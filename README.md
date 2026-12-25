@@ -1,7 +1,7 @@
 # Transcription Server
 Server for interacting with users and coordinating recordings and transcriptions. Written in Go, using gRPC and MongoDB.
 
-Users, logging in, sessions, and rooms are done. Microphone servers can be stored, but not added or connected to yet. Recordings and transcriptions aren't written yet, see [What's next](#whats-next).
+Users, logging in, sessions, rooms, and connecting to microphone servers are done. Changing the settings of a microphone, recordings, and transcriptions aren't written yet, see [What's next](#whats-next).
 
 - [Getting started](#getting-started)
 - [Project layout](#project-layout)
@@ -44,6 +44,7 @@ Servers that start at the same time make the admin together, as long as they hav
 | `src/service` | What each request does: validation, permissions, and making the response |
 | `src/repository` | Every database query |
 | `src/model` | What is stored in the database, and how types like enums are stored |
+| `src/microphoneclient` | Stays connected to the microphone servers |
 | `src/mongowrap` | Connects to MongoDB |
 | `src/mongotest` | Makes databases for tests |
 | `src/util` | Passwords, random strings, and input validation |
@@ -76,8 +77,12 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `AddRoom` | `ADMIN` | Adds a room |
 | | `EditRoom` | `ADMIN` | Changes the name or microphone of a room |
 | | `DeleteRoom` | `ADMIN` | Deletes a room from the database |
+| `MicrophoneAdmin` | `WatchMicrophoneServers` | `ADMIN` | Streams every microphone server, with its microphones and if it's online |
+| | `AddMicrophoneServer` | `ADMIN` | Adds a microphone server |
+| | `EditMicrophoneServer` | `ADMIN` | Changes the name or URL of a microphone server |
+| | `DeleteMicrophoneServer` | `ADMIN` | Deletes a microphone server, and removes its microphones from their rooms |
 
-`WatchSessions`, `WatchMyDetails`, and `WatchRooms` are server streams, everything else is unary. All of them have a request in Bruno.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, and `WatchMicrophoneServers` are server streams, everything else is unary. All of them have a request in Bruno.
 
 Update and edit requests only change the fields that are sent. Sending a blank alias, or an empty microphone for a room, removes it.
 
@@ -115,16 +120,24 @@ Every room has a unique name, and can have one microphone. Staff, doctors, and a
 **Deleting:** Permanent, unlike users. A recording will copy the name of its room when it starts, so old recordings still show where they were made.
 
 ## Microphone servers
-Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client, and uses the requests in `local-dev/proto/cvc/transcription/backend/microphone`. It will connect to each of them, and save which microphones they have. **That isn't written yet**, and neither are the requests to add them. For now there is only the model, in `src/model/microphone`.
+Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client, and uses the requests in `local-dev/proto/cvc/transcription/backend/microphone`. Admins add them, and this server stays connected to each one and saves which microphones they have.
 
 | Field | Purpose |
 | --- | --- |
 | `_id` | UUID, generated when the server is added |
 | `name` | Human readable. Unique. |
-| `url` | Where to connect to it, like `http://10.0.0.5:50051` or `https://microphones.example.com`. Unique. `https` will use TLS. |
-| `microphones` | The ones that were available the last time it sent them, each with a `microphone_uuid`, `port`, and `name`. Replaced as a whole every time. |
+| `url` | Where to connect to it, like `http://10.0.0.5:50051` or `https://microphones.example.com`. Unique. `https` uses TLS. Without a port, it's 80 or 443. Always saved in lowercase and without the default port, see `NormalizeURL`. |
+| `microphones` | The ones that were available the last time it sent them, each with a `microphone_uuid`, `port`, `name`, and `settings`. Replaced as a whole every time. |
+| `online` | If this server is connected to it right now |
 
-Clients never connect to a microphone server themselves. Admins use `MicrophoneAdmin`, and this server passes it on. For now that only has `UpdateMicrophoneSettings`, for the gain, high pass, and low pass of a microphone. **It isn't written yet**, so it returns `Unimplemented`.
+Clients never connect to a microphone server themselves. Admins use `MicrophoneAdmin`. `UpdateMicrophoneSettings`, for the gain, high pass, and low pass of a microphone, **isn't written yet**, so it returns `Unimplemented`.
+
+**Connecting:** `KeepConnected` in `src/microphoneclient` watches the collection, so it notices by itself when one is added, changed, or deleted. Requests only change the database.
+- If it can't connect, or the connection is lost, it tries again every 5 seconds. The microphones and rooms stay the way they are.
+- If the other computer loses its power or network, that's noticed after about 30 seconds. Behind Caddy, this only works if Caddy runs on the same computer as the microphone server.
+- For `https`, the certificate has to be trusted by the computer this server runs on. For one that you made yourself, set `SSL_CERT_FILE` to a file with your root certificate.
+
+**Deleting:** Permanent. Rooms that use one of its microphones won't have a microphone anymore.
 
 Services in `backend` are never registered here. `TestBackendIsSeparate` in `main_test.go` checks that.
 
@@ -168,10 +181,10 @@ var requirements = []Requirement{
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
 - `allOf` is every request of a service, including ones that are added later.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms` does that with `PermissionDenied`.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms` and `WatchMicrophoneServers` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, and `WatchRooms` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` also to the rooms.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` and `WatchMicrophoneServers` also to the rooms or microphone servers.
 
 - **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
@@ -190,7 +203,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | Type | Meaning |
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
-| `NOT_FOUND` | The user, session, room, or microphone doesn't exist |
+| `NOT_FOUND` | The user, session, room, microphone, or microphone server doesn't exist |
 | `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken or the user is locked out. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
@@ -260,6 +273,7 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | `ALIAS_MIN_LEN`, `ALIAS_MAX_LEN` | 1, 32 | Length of aliases |
 | `PASSWORD_MIN_LEN`, `PASSWORD_MAX_LEN` | 8, 32 | Length of passwords. bcrypt can't do more than 72. |
 | `ROOM_NAME_MIN_LEN`, `ROOM_NAME_MAX_LEN` | 1, 32 | Length of room names |
+| `MICROPHONE_SERVER_NAME_MIN_LEN`, `MICROPHONE_SERVER_NAME_MAX_LEN` | 1, 32 | Length of the names of microphone servers |
 | `USER_CODE_MIN`, `USER_CODE_MAX` | 1, 9999 | Range of user codes |
 | `USER_SEARCH_MAX_RESULTS` | 50 | Max number of users a search returns |
 | `USER_SEARCH_MAX_LEN` | 100 | Longest search that is allowed, in characters |
@@ -306,7 +320,7 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./...
 ```
-The repository, login, admin, search, and room tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, room, and microphone server tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 
@@ -332,10 +346,9 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The last admin can disable themselves. That can only be undone in the database.
 - One user can use up all the open streams. There is no limit per user.
 - The user code can't be changed after registering, except in the database.
-- A room can't get a microphone yet, because microphone servers can't be added.
 
 ## What's next
-1. **Microphone servers:** Requests to add, edit, delete, and watch them, and the connection that keeps their microphones up to date.
+1. **Microphone settings:** Pass `UpdateMicrophoneSettings` on to the microphone server.
 2. **App:** Pages to manage rooms and microphone servers.
 3. **Recordings:** Stream the audio from the microphone of a room and save it, with the name of the room copied into the recording.
 4. **Transcriptions:** Turn recordings into text.
