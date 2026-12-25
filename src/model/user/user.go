@@ -57,6 +57,10 @@ type DBUser struct {
 	// The hashed password of the user.
 	HashedPassword string `bson:"hashed_password"`
 
+	// Times someone tried to log in since the last time the password was right.
+	// The user is locked out when it reaches MaxPasswordAttempts.
+	PasswordAttempts int `bson:"password_attempts"`
+
 	// The privilege level of the user.
 	// Stored as its name: GUEST, STAFF, DOCTOR, ADMIN, or nil if the user hasn't been approved yet.
 	Privileges *genuser.Privileges `bson:"privileges"`

@@ -71,6 +71,24 @@ func (s *Server) ChangeUserPassword(ctx context.Context, req *genuser.ChangeUser
 	return service.SvcChangeUserPassword(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req), nil
 }
 
+// ResetPasswordAttempts unlocks a user who used the wrong password too many times
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genuser.ResetPasswordAttemptsResponse:
+//   - error:
+func (s *Server) ResetPasswordAttempts(ctx context.Context, req *genuser.ResetPasswordAttemptsRequest) (*genuser.ResetPasswordAttemptsResponse, error) {
+	log.Debug("Received admin ResetPasswordAttempts request")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcResetPasswordAttempts(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req), nil
+}
+
 // UpdateUserState approves, disables, or deletes a user
 //
 // # Parameters

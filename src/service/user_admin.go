@@ -80,6 +80,31 @@ func SvcChangeUserPassword(ctx context.Context, db *mongo.Database, admin *user.
 	return &genuser.ChangeUserPasswordResponse{}
 }
 
+// SvcResetPasswordAttempts unlocks a user who used the wrong password too many
+// times. Also works on admins.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genuser.ResetPasswordAttemptsResponse: Never nil. Problems are safe to send to the client.
+func SvcResetPasswordAttempts(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.ResetPasswordAttemptsRequest) *genuser.ResetPasswordAttemptsResponse {
+	userUUID, problem := parseUserUUID(req.GetUserUuid())
+	if problem == nil {
+		problem = repository.ResetPasswordAttempts(ctx, db, userUUID)
+	}
+	if problem != nil {
+		return &genuser.ResetPasswordAttemptsResponse{Problems: util.ProblemToProblemList(problem)}
+	}
+	log.Info("Admin %s reset the password attempts of user %s", admin.Username, userUUID)
+	return &genuser.ResetPasswordAttemptsResponse{}
+}
+
 // SvcUpdateUserState approves, disables, or deletes a user, and logs them out
 // everywhere. Users who aren't active can't log in. Admins can only be active or
 // disabled.

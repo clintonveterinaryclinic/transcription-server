@@ -46,6 +46,9 @@ type ServerConfig struct {
 	// Max number of sessions a user can have at once
 	MaxSessions int `env:"MAX_SESSIONS,required"`
 
+	// Wrong passwords in a row before a user is locked out, until an admin resets it
+	MaxPasswordAttempts int `env:"MAX_PASSWORD_ATTEMPTS,required"`
+
 	// Length of session tokens in characters, see util.MakeRandomString
 	SessionTokenLen int `env:"SESSION_TOKEN_LEN,required"`
 
@@ -88,6 +91,9 @@ func GetServerConfig() *ServerConfig {
 
 		if server_config.PasswordHashCost < 4 || server_config.PasswordHashCost > 32 {
 			log.Abort("Server password hash cost must be in the range [4 .. 32], per bcrypt.")
+		}
+		if server_config.MaxPasswordAttempts < 1 {
+			log.Abort("MAX_PASSWORD_ATTEMPTS must be at least 1, otherwise nobody can log in.")
 		}
 		if server_config.WatchSessionsPollingPeriodS < 1 {
 			log.Abort("WATCH_SESSIONS_POLLING_PERIOD_S must be at least 1.")

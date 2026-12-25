@@ -695,10 +695,13 @@ func TestAdminUpdates(t *testing.T) {
 
 	t.Run("password", func(t *testing.T) {
 		for _, want := range []user.DBUser{addUser("noprivileges", nil), addUser("doctor", new(genuser.Privileges_DOCTOR))} {
+			if _, problem := AddPasswordAttempt(t.Context(), db, want.UUID); problem != nil {
+				t.Errorf("%s: unexpected problem: %v", want.Username, problem)
+			}
 			if problem := ChangeUserPassword(t.Context(), db, want.UUID, "new hash"); problem != nil {
 				t.Errorf("%s: unexpected problem: %v", want.Username, problem)
 			}
-			want.HashedPassword, want.Sessions = "new hash", []user.Session{}
+			want.HashedPassword, want.Sessions, want.PasswordAttempts = "new hash", []user.Session{}, 0
 			checkSaved(t, want)
 		}
 
@@ -713,7 +716,8 @@ func TestAdminUpdates(t *testing.T) {
 		_, state := UpdateUserState(t.Context(), db, uuid.New(), genuser.State_DISABLED, genuser.State_ACTIVE)
 		_, privileges := UpdateUserPrivileges(t.Context(), db, uuid.New(), genuser.Privileges_STAFF)
 		password := ChangeUserPassword(t.Context(), db, uuid.New(), "new hash")
-		for _, problem := range []*genutil.Problem{state, privileges, password} {
+		attempts := ResetPasswordAttempts(t.Context(), db, uuid.New())
+		for _, problem := range []*genutil.Problem{state, privileges, password, attempts} {
 			if problem.GetProblemType() != genutil.ProblemType_NOT_FOUND {
 				t.Errorf("got %v", problem)
 			}
@@ -792,6 +796,7 @@ func TestDatabaseErrors(t *testing.T) {
 	_, inState := GetAllUsersInState(ctx, db, []genuser.State{genuser.State_ACTIVE})
 	_, search := SearchUsers(ctx, db, "neo", 1, []genuser.State{genuser.State_ACTIVE})
 	session := AddSession(ctx, db, uuid.New(), "", user.Session{})
+	_, attempt := AddPasswordAttempt(ctx, db, uuid.New())
 	clearedByUUID := ClearExpiredSessionsByUuid(ctx, db, uuid.New())
 	clearedByUsername := ClearExpiredSessionsByUsername(ctx, db, "neo")
 	_, bySession := FindUserByHashedSessionToken(ctx, db, "token")
@@ -814,6 +819,8 @@ func TestDatabaseErrors(t *testing.T) {
 		"UpdateUserState":                updatedState,
 		"UpdateUserPrivileges":           updatedPrivileges,
 		"ChangeUserPassword":             ChangeUserPassword(ctx, db, uuid.New(), "new hash"),
+		"AddPasswordAttempt":             attempt,
+		"ResetPasswordAttempts":          ResetPasswordAttempts(ctx, db, uuid.New()),
 		"RemoveSessionByHashedToken":     removedByToken,
 		"RemoveSessionByUUID":            removedByUUID,
 		"RemoveAllSessions":              RemoveAllSessions(ctx, db, uuid.New()),

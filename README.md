@@ -67,6 +67,7 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | `UserAdmin` | `SearchForUser` | `ADMIN` | Finds users in every state |
 | | `UpdateUser` | `ADMIN` | Changes the first name, last name, or alias of a user |
 | | `ChangeUserPassword` | `ADMIN` | Changes a password, and logs the user out everywhere |
+| | `ResetPasswordAttempts` | `ADMIN` | Unlocks a user who used the wrong password too many times |
 | | `UpdateUserState` | `ADMIN` | Approves, disables, or deletes a user, and logs them out everywhere |
 | | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
 
@@ -80,6 +81,8 @@ Update requests only change the fields that are sent. Sending a blank alias remo
 **User code:** Optional number that can be used to log in instead of the username. Also unique.
 
 **Password:** Only letters, numbers, and special characters, without spaces. Saved as a bcrypt hash.
+
+**Password attempts:** After `MAX_PASSWORD_ATTEMPTS` wrong passwords in a row, nobody can log in as that user until an admin uses `ResetPasswordAttempts` or `ChangeUserPassword`. Devices that are already logged in stay logged in. The right password sets the count back to 0.
 
 **State:** Only `ACTIVE` users can log in. The others are `PENDING_APPROVAL`, which new users start in, `DISABLED`, and `DELETED`. Deleted users stay in the database.
 
@@ -162,6 +165,7 @@ Everything is set with environment variables, and all of them are required excep
 | `USER_CODE_MIN`, `USER_CODE_MAX` | 1, 9999 | Range of user codes |
 | `USER_SEARCH_MAX_RESULTS` | 50 | Max number of users a search returns |
 | `MAX_SESSIONS` | 5 | Max number of sessions per user |
+| `MAX_PASSWORD_ATTEMPTS` | 5 | Wrong passwords in a row before a user is locked out |
 | `SESSION_TOKEN_LEN` | 32 | Length of session tokens |
 | `SESSION_LENGTH_SECONDS` | 604800 | How long a session lasts, 7 days |
 | `WATCH_SESSIONS_POLLING_PERIOD_S` | 1 | How often `WatchSessions` removes expired sessions |
@@ -173,15 +177,15 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./src/...
 ```
-The repository tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository and login tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
-There are no tests for logging in, the handlers, or the session and admin interceptors yet.
+There are no tests for the rest of logging in, the handlers, or the session and admin interceptors yet.
 
 ## Adding a request
 1. Add it to a proto in `local-dev/proto`, and run `apply` to regenerate the Go code.
 2. Add the query to `src/repository`, the logic to `src/service`, and the handler to `src/grpc`.
 3. If it's a new service, register it in `main.go`.
-4. Add a request to `local-dev/bruno`.
+4. Add a request to `local-dev/bruno`, and describe it in its docs.
 5. Update the table in [Requests](#requests).
 
 Requests need a session unless you add them to `isPublic`. Only `UserAdmin` checks for admins by itself. Anywhere else, use `HasPrivileges` in the service function.
@@ -189,7 +193,8 @@ Requests need a session unless you add them to `isPublic`. Only `UserAdmin` chec
 `local-dev` is its own repo, so commit and push the changes there too.
 
 ## Known limitations
-- Nothing limits how often someone can try to log in.
+- Connections aren't encrypted. Use a proxy with TLS in front of the server outside of development.
+- Anyone who knows a username or user code can lock that user out by using wrong passwords. If the only admin is locked out, set their `password_attempts` to 0 in the database.
 - Disabled and deleted users are told that their account hasn't been approved yet when they log in.
 - The last admin can disable themselves. That can only be undone in the database.
 - One user can use up all the open streams. There is no limit per user.

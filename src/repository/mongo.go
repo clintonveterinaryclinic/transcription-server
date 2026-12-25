@@ -449,8 +449,60 @@ func setUserFields(ctx context.Context, db *mongo.Database, filter, fields bson.
 	return &updated, nil
 }
 
-// ChangeUserPassword changes the password of a user and removes all of their
-// sessions. Refuses to change the password of an admin, that can only be done
+// AddPasswordAttempt counts an attempt to log in, unless the user has none left.
+// Call it before checking the password. If it was after, then a lot of attempts
+// at once could all be checked before the first one is counted.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user who someone is trying to log in as
+//
+// # Returns
+//
+//   - bool: If the password may be checked. False if the user is locked out, or if there was a problem.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func AddPasswordAttempt(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) (bool, *genutil.Problem) {
+	filter := bson.M{
+		"_id": userUUID,
+		// $not also matches users that don't have the field yet
+		"password_attempts": bson.M{"$not": bson.M{"$gte": config.GetServerConfig().MaxPasswordAttempts}},
+	}
+	update := bson.M{"$inc": bson.M{"password_attempts": 1}}
+
+	result, err := db.Collection(user.Collection).UpdateOne(ctx, filter, update)
+	if err != nil {
+		// Only log the details, clients shouldn't see database errors
+		log.Error("Unable to count the password attempt of user %s:", userUUID)
+		log.Error("%v", err)
+		return false, makeUpdateUserProblem()
+	}
+	return result.MatchedCount > 0, nil
+}
+
+// ResetPasswordAttempts sets the password attempts of a user to 0, so they can log
+// in again if they were locked out.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - userUUID: UUID of the user to change
+//
+// # Returns
+//
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if the attempts were reset.
+func ResetPasswordAttempts(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) *genutil.Problem {
+	updated, problem := setUserFields(ctx, db, bson.M{"_id": userUUID}, bson.M{"password_attempts": 0})
+	if problem == nil && updated == nil {
+		return makeUserNotFoundProblem()
+	}
+	return problem
+}
+
+// ChangeUserPassword changes the password of a user, removes all of their
+// sessions, and resets their password attempts. Refuses to change the password of an admin, that can only be done
 // in the database itself.
 //
 // # Parameters
@@ -466,7 +518,7 @@ func setUserFields(ctx context.Context, db *mongo.Database, filter, fields bson.
 func ChangeUserPassword(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, hashedPassword string) *genutil.Problem {
 	// Checked in the filter so a user who becomes an admin right now is safe too
 	filter := bson.M{"_id": userUUID, "privileges": bson.M{"$ne": genuser.Privileges_ADMIN}}
-	update := bson.M{"$set": bson.M{"hashed_password": hashedPassword, "sessions": bson.A{}}}
+	update := bson.M{"$set": bson.M{"hashed_password": hashedPassword, "sessions": bson.A{}, "password_attempts": 0}}
 
 	result, err := db.Collection(user.Collection).UpdateOne(ctx, filter, update)
 	if err != nil {

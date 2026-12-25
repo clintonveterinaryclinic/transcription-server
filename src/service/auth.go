@@ -97,11 +97,26 @@ func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, us
 		return "", makeInvalidCredsProblemList(publicField, hrPublicField)
 	}
 
+	// Count the attempt before checking the password, see AddPasswordAttempt
+	allowed, problem := repository.AddPasswordAttempt(ctx, db, dbUser.UUID)
+	if problem != nil {
+		return "", makeServerErrorProblemList()
+	}
+	if !allowed {
+		log.Warn("User %s is locked out, too many wrong passwords", dbUser.Username)
+		return "", makeLockedOutProblemList()
+	}
+
 	// Check that the password is right
 	passwordIsRight := util.PasswordAndHashAreEqual(password, dbUser.HashedPassword)
 	if !passwordIsRight {
 		log.Error("Wrong password for user %s", dbUser.Username)
 		return "", makeInvalidCredsProblemList(publicField, hrPublicField)
+	}
+
+	// Even if they can't log in for another reason, the password wasn't wrong
+	if problem := repository.ResetPasswordAttempts(ctx, db, dbUser.UUID); problem != nil {
+		return "", makeServerErrorProblemList()
 	}
 
 	// Check that the user has been approved by an admin
@@ -209,6 +224,13 @@ func makeServerErrorProblemList() *genutil.ProblemList {
 	return &genutil.ProblemList{
 		Problems: list,
 	}
+}
+
+func makeLockedOutProblemList() *genutil.ProblemList {
+	return util.ProblemToProblemList(&genutil.Problem{
+		ProblemType: genutil.ProblemType_UNAVAILABLE,
+		Message:     "Too many wrong passwords. Ask an administrator to unlock your account.",
+	})
 }
 
 func makeNotActiveProblemList() *genutil.ProblemList {
