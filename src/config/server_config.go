@@ -125,6 +125,10 @@ const minSessionTokenLen = 21
 // Clients send the token with every request, so keep it small
 const maxSessionTokenLen = 1024
 
+// Every stream needs a connection to MongoDB, and the driver reserves memory for all
+// of them when it starts
+const maxOpenStreams = 10_000
+
 // More doesn't fit in a time.Duration
 const maxSeconds = int64(math.MaxInt64 / time.Second)
 
@@ -175,6 +179,6 @@ func (c *ServerConfig) getProblems() []string {
 	check("SESSION_TOKEN_LEN", int64(c.SessionTokenLen), minSessionTokenLen, maxSessionTokenLen)
 	check("SESSION_LENGTH_SECONDS", c.SessionLengthSeconds, 1, maxSeconds)
 	check("WATCH_SESSIONS_POLLING_PERIOD_S", int64(c.WatchSessionsPollingPeriodS), 1, maxSeconds)
-	check("MAX_OPEN_STREAMS", int64(c.MaxOpenStreams), 1, unlimited)
+	check("MAX_OPEN_STREAMS", int64(c.MaxOpenStreams), 1, maxOpenStreams)
 	return problems
 }

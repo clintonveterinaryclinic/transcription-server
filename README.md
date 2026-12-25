@@ -243,7 +243,7 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | `SESSION_TOKEN_LEN` | 32 | Length of session tokens, at least 21 so they can't be guessed |
 | `SESSION_LENGTH_SECONDS` | 604800 | How long a session lasts, 7 days |
 | `WATCH_SESSIONS_POLLING_PERIOD_S` | 1 | How often `WatchSessions` removes expired sessions |
-| `MAX_OPEN_STREAMS` | 500 | Max number of open streams, from all users together |
+| `MAX_OPEN_STREAMS` | 500 | Max number of open streams, from all users together. At most 10,000, and MongoDB has to allow 100 more connections than this. |
 
 ### Running outside of the dev container
 MongoDB is forwarded to port 8050, but the replica set tells clients to connect to `mongodb:27017`, which only exists inside of Docker. `MONGO_DIRECT` ignores that and stays on the host you give it:

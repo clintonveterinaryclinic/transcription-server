@@ -56,6 +56,8 @@ func TestGetProblems(t *testing.T) {
 		"SESSION_LENGTH_SECONDS is 9":          func(c *ServerConfig) { c.SessionLengthSeconds = math.MaxInt64 },
 		"WATCH_SESSIONS_POLLING_PERIOD_S is 0": func(c *ServerConfig) { c.WatchSessionsPollingPeriodS = 0 },
 		"MAX_OPEN_STREAMS is 0":                func(c *ServerConfig) { c.MaxOpenStreams = 0 },
+		"MAX_OPEN_STREAMS is 10001":            func(c *ServerConfig) { c.MaxOpenStreams = 10001 },
+		"MAX_OPEN_STREAMS is 9223372036854775": func(c *ServerConfig) { c.MaxOpenStreams = math.MaxInt },
 	} {
 		config := valid()
 		change(&config)
