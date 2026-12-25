@@ -129,9 +129,9 @@ func (d *DetailsUpdate) GetProblems(cfg *config.ServerConfig) *genutil.ProblemLi
 			problems.Problems = append(problems.Problems, prb)
 		}
 	}
-	check("first_name", d.FirstName, cfg.FirstNameMaxLen, cfg.FirstNameMinLen, true)
-	check("last_name", d.LastName, cfg.LastNameMaxLen, cfg.LastNameMinLen, true)
-	check("alias", d.Alias, cfg.AliasMaxLen, cfg.AliasMinLen, false)
+	check(util.FieldFirstName, d.FirstName, cfg.FirstNameMaxLen, cfg.FirstNameMinLen, true)
+	check(util.FieldLastName, d.LastName, cfg.LastNameMaxLen, cfg.LastNameMinLen, true)
+	check(util.FieldAlias, d.Alias, cfg.AliasMaxLen, cfg.AliasMinLen, false)
 
 	if len(problems.Problems) == 0 {
 		return nil
@@ -250,22 +250,22 @@ func GetProblems(cfg *config.ServerConfig, user *DBUser, password string) *genut
 
 	problems := genutil.ProblemList{}
 
-	if prb := util.GetNormalFieldStrRangeProblem("username", user.Username, cfg.UsernameMaxLen, cfg.UsernameMinLen, true); prb != nil {
+	if prb := util.GetNormalFieldStrRangeProblem(util.FieldUsername, user.Username, cfg.UsernameMaxLen, cfg.UsernameMinLen, true); prb != nil {
 		problems.Problems = append(problems.Problems, prb)
 	}
-	if prb := util.GetNormalFieldStrRangeProblem("first_name", user.FirstName, cfg.FirstNameMaxLen, cfg.FirstNameMinLen, true); prb != nil {
+	if prb := util.GetNormalFieldStrRangeProblem(util.FieldFirstName, user.FirstName, cfg.FirstNameMaxLen, cfg.FirstNameMinLen, true); prb != nil {
 		problems.Problems = append(problems.Problems, prb)
 	}
-	if prb := util.GetNormalFieldStrRangeProblem("last_name", user.LastName, cfg.LastNameMaxLen, cfg.LastNameMinLen, true); prb != nil {
+	if prb := util.GetNormalFieldStrRangeProblem(util.FieldLastName, user.LastName, cfg.LastNameMaxLen, cfg.LastNameMinLen, true); prb != nil {
 		problems.Problems = append(problems.Problems, prb)
 	}
 	if user.Alias != nil {
-		if prb := util.GetNormalFieldStrRangeProblem("alias", *user.Alias, cfg.AliasMaxLen, cfg.AliasMinLen, false); prb != nil {
+		if prb := util.GetNormalFieldStrRangeProblem(util.FieldAlias, *user.Alias, cfg.AliasMaxLen, cfg.AliasMinLen, false); prb != nil {
 			problems.Problems = append(problems.Problems, prb)
 		}
 	}
 	if user.UserCode != nil {
-		if prb := util.GetNormalFieldIntRangeProblem("user_code", *user.UserCode, cfg.UserCodeMax, cfg.UserCodeMin); prb != nil {
+		if prb := util.GetNormalFieldIntRangeProblem(util.FieldUserCode, *user.UserCode, cfg.UserCodeMax, cfg.UserCodeMin); prb != nil {
 			problems.Problems = append(problems.Problems, prb)
 		}
 	}

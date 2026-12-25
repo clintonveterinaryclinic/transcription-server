@@ -62,14 +62,14 @@ func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, us
 
 	// Login with username
 	if username != nil && userCode == nil {
-		publicField = "username"
+		publicField = util.FieldUsername
 		hrPublicField = "username"
 		dbUser, problem = repository.FindByUsername(ctx, db, user.NormalizeUsername(*username))
 	}
 
 	// Login with usercode
 	if userCode != nil && username == nil {
-		publicField = "user_code"
+		publicField = util.FieldUserCode
 		hrPublicField = "user code"
 		dbUser, problem = repository.FindByUserCode(ctx, db, *userCode)
 	}
@@ -175,7 +175,7 @@ func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.Pro
 	}
 	pass := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
-		Field:       new("password"),
+		Field:       new(util.FieldPassword),
 		Message:     "Invalid " + hrPublicField + " or password",
 	}
 
@@ -192,12 +192,12 @@ func makeInvalidCredsProblemList(publicField, hrPublicField string) *genutil.Pro
 func makeMissingUsernameUsercodeProblemList() *genutil.ProblemList {
 	uname := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
-		Field:       new("username"),
+		Field:       new(util.FieldUsername),
 		Message:     "Must enter username or user code, but not both",
 	}
 	pass := genutil.Problem{
 		ProblemType: genutil.ProblemType_INVALID_INPUT,
-		Field:       new("user_code"),
+		Field:       new(util.FieldUserCode),
 		Message:     "Must enter username or user code, but not both",
 	}
 
@@ -302,7 +302,7 @@ func SvcLogoutSomewhere(ctx context.Context, db *mongo.Database, userUUID uuid.U
 		return &genauth.LogoutSomewhereResponse{Problem: &genutil.Problem{
 			ProblemType: genutil.ProblemType_INVALID_INPUT,
 			Message:     "Must be a valid UUID",
-			Field:       new("session_uuid"),
+			Field:       new(util.FieldSessionUUID),
 		}}
 	}
 
@@ -311,7 +311,7 @@ func SvcLogoutSomewhere(ctx context.Context, db *mongo.Database, userUUID uuid.U
 		problem = &genutil.Problem{
 			ProblemType: genutil.ProblemType_NOT_FOUND,
 			Message:     "Session not found",
-			Field:       new("session_uuid"),
+			Field:       new(util.FieldSessionUUID),
 		}
 	}
 	return &genauth.LogoutSomewhereResponse{Problem: problem}

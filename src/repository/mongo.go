@@ -11,6 +11,7 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
+	"github.com/clintonveterinaryclinic/transcription-server/src/util"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -49,14 +50,14 @@ func RegisterUser(ctx context.Context, db *mongo.Database, dbUser user.DBUser) *
 					problems.Problems = append(problems.Problems, &genutil.Problem{
 						ProblemType: genutil.ProblemType_UNAVAILABLE,
 						Message:     "Username is already taken",
-						Field:       new("username"),
+						Field:       new(util.FieldUsername),
 					})
 				}
 				if _, lookupErr := writeError.Raw.LookupErr("keyPattern", "user_code"); lookupErr == nil {
 					problems.Problems = append(problems.Problems, &genutil.Problem{
 						ProblemType: genutil.ProblemType_UNAVAILABLE,
 						Message:     "User code is already taken",
-						Field:       new("user_code"),
+						Field:       new(util.FieldUserCode),
 					})
 				}
 			}
@@ -333,6 +334,8 @@ func makeUpdateUserProblem() *genutil.Problem {
 	}
 }
 
+// Doesn't have a field, because not every request that uses this has the UUID of
+// the user in it. The service adds it for the ones that do.
 func makeUserNotFoundProblem() *genutil.Problem {
 	return &genutil.Problem{
 		ProblemType: genutil.ProblemType_NOT_FOUND,
@@ -380,14 +383,14 @@ func UpdateUserState(ctx context.Context, db *mongo.Database, userUUID uuid.UUID
 		return nil, &genutil.Problem{
 			ProblemType: genutil.ProblemType_UNAVAILABLE,
 			Message:     "An admin can only be active or disabled",
-			Field:       new("state"),
+			Field:       new(util.FieldState),
 		}
 	}
 	log.Warn("User %s is %s instead of %s, so their state wasn't changed", userUUID, current.State, expected)
 	return nil, &genutil.Problem{
 		ProblemType: genutil.ProblemType_UNAVAILABLE,
 		Message:     "The state of this user was just changed by someone else. Check it and try again.",
-		Field:       new("state"),
+		Field:       new(util.FieldState),
 	}
 }
 
@@ -426,7 +429,7 @@ func UpdateUserPrivileges(ctx context.Context, db *mongo.Database, userUUID uuid
 	return nil, &genutil.Problem{
 		ProblemType: genutil.ProblemType_UNAVAILABLE,
 		Message:     "The privileges of an admin can't be lowered here",
-		Field:       new("privileges"),
+		Field:       new(util.FieldPrivileges),
 	}
 }
 
@@ -542,6 +545,7 @@ func ChangeUserPassword(ctx context.Context, db *mongo.Database, userUUID uuid.U
 	return &genutil.Problem{
 		ProblemType: genutil.ProblemType_UNAVAILABLE,
 		Message:     "The password of an admin can't be changed here",
+		Field:       new(util.FieldPassword),
 	}
 }
 

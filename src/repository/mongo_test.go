@@ -706,7 +706,7 @@ func TestAdminUpdates(t *testing.T) {
 		}
 
 		admin := addUser("admin", new(genuser.Privileges_ADMIN))
-		if problem := ChangeUserPassword(t.Context(), db, admin.UUID, "new hash"); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE {
+		if problem := ChangeUserPassword(t.Context(), db, admin.UUID, "new hash"); problem.GetProblemType() != genutil.ProblemType_UNAVAILABLE || problem.GetField() != "password" {
 			t.Errorf("admin: got %v", problem)
 		}
 		checkSaved(t, admin)

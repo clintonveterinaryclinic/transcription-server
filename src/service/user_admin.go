@@ -31,12 +31,12 @@ import (
 func SvcUpdateUser(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.UpdateUserRequest) *genuser.UpdateUserResponse {
 	userUUID, problem := parseUserUUID(req.GetUserUuid())
 	if problem != nil {
-		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 
 	updated, problems := updateDetails(ctx, db, userUUID, req.FirstName, req.LastName, req.Alias)
 	if problems != nil {
-		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: problems}}
+		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: addUserUUIDField(problems)}}
 	}
 	log.Info("Admin %s updated the details of user %s", admin.Username, updated.Username)
 	return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_User{User: updated.ToProto()}}
@@ -61,7 +61,7 @@ func SvcChangeUserPassword(ctx context.Context, db *mongo.Database, admin *user.
 		problem = util.GetPasswordProblem(config.GetServerConfig(), req.GetPassword())
 	}
 	if problem != nil {
-		return &genuser.ChangeUserPasswordResponse{Problems: util.ProblemToProblemList(problem)}
+		return &genuser.ChangeUserPasswordResponse{Problems: makeUserProblemList(problem)}
 	}
 
 	hashedPassword, err := util.HashPassword(req.GetPassword())
@@ -74,7 +74,7 @@ func SvcChangeUserPassword(ctx context.Context, db *mongo.Database, admin *user.
 	}
 
 	if problem := repository.ChangeUserPassword(ctx, db, userUUID, hashedPassword); problem != nil {
-		return &genuser.ChangeUserPasswordResponse{Problems: util.ProblemToProblemList(problem)}
+		return &genuser.ChangeUserPasswordResponse{Problems: makeUserProblemList(problem)}
 	}
 	log.Info("Admin %s changed the password of user %s", admin.Username, userUUID)
 	return &genuser.ChangeUserPasswordResponse{}
@@ -99,7 +99,7 @@ func SvcResetPasswordAttempts(ctx context.Context, db *mongo.Database, admin *us
 		problem = repository.ResetPasswordAttempts(ctx, db, userUUID)
 	}
 	if problem != nil {
-		return &genuser.ResetPasswordAttemptsResponse{Problems: util.ProblemToProblemList(problem)}
+		return &genuser.ResetPasswordAttemptsResponse{Problems: makeUserProblemList(problem)}
 	}
 	log.Info("Admin %s reset the password attempts of user %s", admin.Username, userUUID)
 	return &genuser.ResetPasswordAttemptsResponse{}
@@ -122,11 +122,11 @@ func SvcResetPasswordAttempts(ctx context.Context, db *mongo.Database, admin *us
 func SvcUpdateUserState(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.UpdateUserStateRequest) *genuser.UpdateUserStateResponse {
 	userUUID, problem := parseUserUUID(req.GetUserUuid())
 	if problem != nil {
-		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 	// Clients can also send numbers that aren't in the enum
 	if _, known := genuser.State_name[int32(req.GetState())]; req.State == nil || !known {
-		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem("state", "Must be a valid state"))}}
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem(util.FieldState, "Must be a valid state"))}}
 	}
 
 	current, problem := repository.FindUserByUUID(ctx, db, userUUID)
@@ -137,7 +137,7 @@ func SvcUpdateUserState(ctx context.Context, db *mongo.Database, admin *user.DBU
 		}
 	}
 	if problem != nil {
-		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 	if current.State == req.GetState() {
 		// Nothing to change, so don't log them out
@@ -146,7 +146,7 @@ func SvcUpdateUserState(ctx context.Context, db *mongo.Database, admin *user.DBU
 
 	updated, problem := repository.UpdateUserState(ctx, db, userUUID, current.State, req.GetState())
 	if problem != nil {
-		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+		return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 	log.Info("Admin %s changed the state of user %s from %s to %s", admin.Username, updated.Username, current.State, req.GetState())
 	return &genuser.UpdateUserStateResponse{Result: &genuser.UpdateUserStateResponse_User{User: updated.ToProto()}}
@@ -168,19 +168,36 @@ func SvcUpdateUserState(ctx context.Context, db *mongo.Database, admin *user.DBU
 func SvcUpdateUserPermissions(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.UpdateUserPermissionsRequest) *genuser.UpdateUserPermissionsResponse {
 	userUUID, problem := parseUserUUID(req.GetUserUuid())
 	if problem != nil {
-		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 	// Clients can also send numbers that aren't in the enum
 	if _, known := genuser.Privileges_name[int32(req.GetPrivileges())]; req.Privileges == nil || !known {
-		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem("privileges", "Must be valid privileges"))}}
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(makeInvalidFieldProblem(util.FieldPrivileges, "Must be valid privileges"))}}
 	}
 
 	updated, problem := repository.UpdateUserPrivileges(ctx, db, userUUID, req.GetPrivileges())
 	if problem != nil {
-		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: util.ProblemToProblemList(problem)}}
+		return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 	log.Info("Admin %s changed the privileges of user %s to %s", admin.Username, updated.Username, req.GetPrivileges())
 	return &genuser.UpdateUserPermissionsResponse{Result: &genuser.UpdateUserPermissionsResponse_User{User: updated.ToProto()}}
+}
+
+// makeUserProblemList makes a list from a problem with the user in the user_uuid
+// field of a request, see addUserUUIDField.
+func makeUserProblemList(problem *genutil.Problem) *genutil.ProblemList {
+	return addUserUUIDField(util.ProblemToProblemList(problem))
+}
+
+// addUserUUIDField sets the field to user_uuid if the user wasn't found. The
+// repository doesn't, because it doesn't know if the UUID came from the request.
+func addUserUUIDField(problems *genutil.ProblemList) *genutil.ProblemList {
+	for _, problem := range problems.GetProblems() {
+		if problem.GetProblemType() == genutil.ProblemType_NOT_FOUND && problem.Field == nil {
+			problem.Field = new(util.FieldUserUUID)
+		}
+	}
+	return problems
 }
 
 // parseUserUUID parses the user_uuid field of a request. The problem is nil if it
@@ -188,7 +205,7 @@ func SvcUpdateUserPermissions(ctx context.Context, db *mongo.Database, admin *us
 func parseUserUUID(str string) (uuid.UUID, *genutil.Problem) {
 	userUUID, err := uuid.Parse(str)
 	if err != nil {
-		return uuid.Nil, makeInvalidFieldProblem("user_uuid", "Must be a valid UUID")
+		return uuid.Nil, makeInvalidFieldProblem(util.FieldUserUUID, "Must be a valid UUID")
 	}
 	return userUUID, nil
 }

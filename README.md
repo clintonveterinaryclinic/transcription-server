@@ -177,16 +177,17 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./src/...
 ```
-The repository and login tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, and admin tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 There are no tests for the rest of logging in, the handlers, or the session and admin interceptors yet.
 
 ## Adding a request
 1. Add it to a proto in `local-dev/proto`, and run `apply` to regenerate the Go code.
 2. Add the query to `src/repository`, the logic to `src/service`, and the handler to `src/grpc`.
-3. If it's a new service, register it in `main.go`.
-4. Add a request to `local-dev/bruno`, and describe it in its docs.
-5. Update the table in [Requests](#requests).
+3. If a problem can be about a new field, add its name to `src/util/fields.go`. It has to match the proto.
+4. If it's a new service, register it in `main.go`.
+5. Add a request to `local-dev/bruno`, and describe it in its docs.
+6. Update the table in [Requests](#requests).
 
 Requests need a session unless you add them to `isPublic`. Only `UserAdmin` checks for admins by itself. Anywhere else, use `HasPrivileges` in the service function.
 

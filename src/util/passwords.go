@@ -37,10 +37,10 @@ func GetPasswordProblem(cfg *config.ServerConfig, str string) *genutil.Problem {
 	for _, char := range str {
 		// In ASCII, ! to ~ is exactly the letters, numbers, and special characters
 		if char < '!' || char > '~' {
-			return makeInvalidInputProblem("password", "Can only contain a-z, A-Z, 0-9, and special characters, without spaces")
+			return makeInvalidInputProblem(FieldPassword, "Can only contain a-z, A-Z, 0-9, and special characters, without spaces")
 		}
 	}
-	return GetNormalFieldStrRangeProblem("password", str, cfg.PasswordMaxLen, cfg.PasswordMinLen, true)
+	return GetNormalFieldStrRangeProblem(FieldPassword, str, cfg.PasswordMaxLen, cfg.PasswordMinLen, true)
 }
 
 // QuickInsecureHash is the SHA-256 of the string, as hex. Only for long random
