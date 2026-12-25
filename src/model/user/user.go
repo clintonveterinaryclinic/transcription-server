@@ -62,7 +62,7 @@ type DBUser struct {
 	PasswordAttempts int `bson:"password_attempts"`
 
 	// The privilege level of the user.
-	// Stored as its name: GUEST, STAFF, DOCTOR, ADMIN, or nil if the user hasn't been approved yet.
+	// Stored as its name: NONE, GUEST, STAFF, DOCTOR, ADMIN, or nil for users from before admins added them.
 	Privileges *genuser.Privileges `bson:"privileges"`
 
 	// Optional numerical code for the user, for example a doctor code.
@@ -269,6 +269,9 @@ func GetProblems(cfg *config.ServerConfig, user *DBUser, password string) *genut
 			problems.Problems = append(problems.Problems, prb)
 		}
 	}
+	if prb := getPrivilegesProblem(user.Privileges); prb != nil {
+		problems.Problems = append(problems.Problems, prb)
+	}
 	if prb := util.GetPasswordProblem(cfg, password); prb != nil {
 		problems.Problems = append(problems.Problems, prb)
 	}
@@ -277,6 +280,24 @@ func GetProblems(cfg *config.ServerConfig, user *DBUser, password string) *genut
 		return nil
 	}
 	return &problems
+}
+
+// getPrivilegesProblem checks that the privileges are set, and in the enum. Clients
+// can also send other numbers.
+func getPrivilegesProblem(privileges *genuser.Privileges) *genutil.Problem {
+	message := ""
+	if privileges == nil {
+		message = "Required"
+	} else if _, known := genuser.Privileges_name[int32(*privileges)]; !known {
+		message = "Must be valid privileges"
+	} else {
+		return nil
+	}
+	return &genutil.Problem{
+		ProblemType: genutil.ProblemType_INVALID_INPUT,
+		Message:     message,
+		Field:       new(genutil.Field_PRIVILEGES),
+	}
 }
 
 func BuildSession(cfg *config.ServerConfig, device, hashedToken string) *Session {

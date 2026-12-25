@@ -10,6 +10,7 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/model"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
+	"github.com/clintonveterinaryclinic/transcription-server/src/service"
 	"google.golang.org/grpc"
 
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
@@ -33,6 +34,9 @@ func main() {
 
 	db := mongoClient.Database(config.MongoDB)
 	user.ApplyIndexes(context.Background(), db)
+	if problems := service.MakeFirstAdmin(context.Background(), db, config); problems != nil {
+		log.Abort("Unable to make the first admin: %v", problems)
+	}
 
 	tools := grpcimpl.Tools{
 		MongoClient: mongoClient,

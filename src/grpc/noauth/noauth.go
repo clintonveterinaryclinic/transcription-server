@@ -16,27 +16,6 @@ type Server struct {
 	Tools *grpcimpl.Tools
 }
 
-// Register
-//
-// # Parameters
-//
-//   - ctx:
-//   - req:
-//
-// # Returns
-//
-//   - *gennoauth.RegisterResponse:
-//   - error:
-func (s *Server) Register(ctx context.Context, req *gennoauth.RegisterRequest) (*gennoauth.RegisterResponse, error) {
-	log.Debug("Received Register request")
-
-	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
-	problems := service.SvcRegisterUser(ctx, db, req)
-
-	// Problems is empty if the user was registered
-	return &gennoauth.RegisterResponse{Problems: problems.GetProblems()}, nil
-}
-
 // Login with your username and password
 //
 // # Parameters

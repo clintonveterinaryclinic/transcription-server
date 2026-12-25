@@ -27,6 +27,10 @@ type ServerConfig struct {
 	// has. For development outside of Docker, where those can't be reached.
 	MongoDirect bool `env:"MONGO_DIRECT"`
 
+	// Made when the server starts if there are no admins, see service.MakeFirstAdmin
+	FirstAdminUsername string `env:"FIRST_ADMIN_USERNAME"`
+	FirstAdminPassword string `env:"FIRST_ADMIN_PASSWORD" json:"-"` // kept out of the logs
+
 	// Input validation ranges, all inclusive.
 	// String lengths
 	UsernameMinLen  int `env:"USERNAME_MIN_LEN,required"`

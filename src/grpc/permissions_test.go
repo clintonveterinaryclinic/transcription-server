@@ -36,7 +36,6 @@ func atLeast(minimum genuser.Privileges) []genuser.Privileges {
 // logged in.
 var wantPrivileges = map[string][]genuser.Privileges{
 	genutil.Version_GetVersion_FullMethodName: nil,
-	gennoauth.NoAuth_Register_FullMethodName:  nil,
 	gennoauth.NoAuth_Login_FullMethodName:     nil,
 
 	genauth.Auth_WatchSessions_FullMethodName:    atLeast(genuser.Privileges_NONE),
@@ -50,6 +49,7 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genuser.UserService_SearchForUser_FullMethodName:   atLeast(genuser.Privileges_STAFF),
 
 	genuser.UserAdmin_SearchForUser_FullMethodName:         atLeast(genuser.Privileges_ADMIN),
+	genuser.UserAdmin_RegisterUser_FullMethodName:          atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_UpdateUser_FullMethodName:            atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_ChangeUserPassword_FullMethodName:    atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_ResetPasswordAttempts_FullMethodName: atLeast(genuser.Privileges_ADMIN),

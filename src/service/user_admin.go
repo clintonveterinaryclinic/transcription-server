@@ -15,6 +15,66 @@ import (
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
 
+// SvcRegisterUser adds a new user, who can log in right away.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genuser.RegisterUserResponse: Never nil. Problems are safe to send to the client.
+func SvcRegisterUser(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genuser.RegisterUserRequest) *genuser.RegisterUserResponse {
+	var userCode *int
+	if req.UserCode != nil {
+		userCode = new(int(req.GetUserCode()))
+	}
+
+	registered, problems := registerUser(ctx, db, req.GetFirstName(), req.GetLastName(), req.GetUsername(), req.GetPassword(), req.Alias, userCode, req.Privileges)
+	if problems != nil {
+		return &genuser.RegisterUserResponse{Result: &genuser.RegisterUserResponse_Problems{Problems: problems}}
+	}
+	log.Info("Admin %s registered user %s as %s", admin.Username, registered.Username, req.GetPrivileges())
+	return &genuser.RegisterUserResponse{Result: &genuser.RegisterUserResponse_User{User: registered.ToProto()}}
+}
+
+// MakeFirstAdmin makes the admin from the config, if there are no admins at all.
+// Only admins can register users, so otherwise nobody could ever log in. Does
+// nothing if the config doesn't have one.
+//
+// # Parameters
+//
+//   - ctx:
+//   - db: DB Client
+//   - cfg:
+//
+// # Returns
+//
+//   - *genutil.ProblemList: Why the admin wasn't made. Nil if they were, or if it wasn't needed.
+func MakeFirstAdmin(ctx context.Context, db *mongo.Database, cfg *config.ServerConfig) *genutil.ProblemList {
+	exists, problem := repository.AdminExists(ctx, db)
+	if problem != nil {
+		return util.ProblemToProblemList(problem)
+	}
+	if exists {
+		return nil
+	}
+	if cfg.FirstAdminUsername == "" {
+		log.Warn("There are no admins, so nobody can add users. Set FIRST_ADMIN_USERNAME and FIRST_ADMIN_PASSWORD to make one.")
+		return nil
+	}
+
+	admin, problems := registerUser(ctx, db, "First", "Admin", cfg.FirstAdminUsername, cfg.FirstAdminPassword, nil, nil, new(genuser.Privileges_ADMIN))
+	if problems != nil {
+		return problems
+	}
+	log.Info("Made the first admin, %s", admin.Username)
+	return nil
+}
+
 // SvcUpdateUser changes the details of a user. Only changes the fields that are in
 // the request.
 //

@@ -13,34 +13,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
 
-// SvcRegisterUser registers the user in the request, see registerUser.
-//
-// # Parameters
-//
-//   - ctx: Context of the request
-//   - db: DB Client
-//   - req: Register request from the client
-//
-// # Returns
-//
-//   - *genutil.ProblemList: Problems that are safe to send to the client. Nil if the user was registered.
-func SvcRegisterUser(ctx context.Context, db *mongo.Database, req *gennoauth.RegisterRequest) *genutil.ProblemList {
-	var userCode *int
-	if req.UserCode != nil {
-		userCode = new(int(req.GetUserCode()))
-	}
-
-	return registerUser(ctx, db, req.GetFirstName(), req.GetLastName(), req.GetUsername(), req.GetPassword(), req.Alias, userCode)
-}
-
-// Registers a user in the database, while checking that all the fields are valid.
-// The user can't do anything until they are approved: they start as
-// PENDING_APPROVAL without any privileges.
+// registerUser registers a user in the database, while checking that all the
+// fields are valid. They are active right away.
 //
 // # Parameters
 //
@@ -52,11 +30,13 @@ func SvcRegisterUser(ctx context.Context, db *mongo.Database, req *gennoauth.Reg
 //   - inPassword: Plain password of the user
 //   - inAlias: Optional alias of the user
 //   - inUserCode: Optional user code of the user
+//   - privileges: Required, nil is returned as a problem
 //
 // # Returns
 //
+//   - *user.DBUser: The new user. Nil if there were problems.
 //   - *genutil.ProblemList: Problems that are safe to send to the client. Nil if the user was registered.
-func registerUser(ctx context.Context, db *mongo.Database, inFirstName, inLastName, inUsername, inPassword string, inAlias *string, inUserCode *int) *genutil.ProblemList {
+func registerUser(ctx context.Context, db *mongo.Database, inFirstName, inLastName, inUsername, inPassword string, inAlias *string, inUserCode *int, privileges *genuser.Privileges) (*user.DBUser, *genutil.ProblemList) {
 	// Trim the inputs
 	firstName := strings.TrimSpace(inFirstName)
 	lastName := strings.TrimSpace(inLastName)
@@ -77,35 +57,38 @@ func registerUser(ctx context.Context, db *mongo.Database, inFirstName, inLastNa
 		FirstName:  firstName,
 		LastName:   lastName,
 		Alias:      alias,
-		Privileges: nil,
+		Privileges: privileges,
 		UserCode:   inUserCode,
-		State:      genuser.State_PENDING_APPROVAL,
+		State:      genuser.State_ACTIVE,
 		Sessions:   []user.Session{}, // nil is stored as null, which sessions can't be added to
 	}
 	dbUser.UpdateSearchable()
 
 	// Check that all the inputs are valid
 	if problems := user.GetProblems(config.GetServerConfig(), &dbUser, password); problems != nil {
-		return problems
+		return nil, problems
 	}
 
 	// Soft check for uniqueness, so we can report the username and user code at
 	// once. The unique indexes still catch users registering at the same time.
 	if problems := getUniquenessProblems(ctx, db, &dbUser); problems != nil {
-		return problems
+		return nil, problems
 	}
 
 	hashedPassword, err := util.HashPassword(password)
 	if err != nil {
 		// Already logged by HashPassword
-		return &genutil.ProblemList{Problems: []*genutil.Problem{{
+		return nil, &genutil.ProblemList{Problems: []*genutil.Problem{{
 			ProblemType: genutil.ProblemType_SERVER_ERROR,
 			Message:     "Unable to register user. Try again later.",
 		}}}
 	}
 	dbUser.HashedPassword = hashedPassword
 
-	return repository.RegisterUser(ctx, db, dbUser)
+	if problems := repository.RegisterUser(ctx, db, dbUser); problems != nil {
+		return nil, problems
+	}
+	return &dbUser, nil
 }
 
 // getUniquenessProblems checks if the username or user code belong to another user.

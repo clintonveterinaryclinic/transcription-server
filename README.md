@@ -25,14 +25,9 @@ Open it in its dev container, start the databases with `docker compose up -d --w
 Shared protos, env files, Bruno requests and the compose stack are in the `local-dev` submodule. See [its README](local-dev/README.md) for ports, how to regenerate the Go code from the protos, and how to use Bruno.
 
 ### Making the first admin
-New users have to be approved by an admin, so the first admin has to be made in the database. Register a user, then open a database shell from `local-dev`:
-```
-docker compose exec mongodb bash -c 'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin transcription'
-```
-And run this with their username, in lowercase:
-```js
-db.users.updateOne({ username: "<username>" }, { $set: { state: "ACTIVE", privileges: "ADMIN" } })
-```
+Only admins can add users, so the server makes the first one when it starts. If there are no admins yet, it uses `FIRST_ADMIN_USERNAME` and `FIRST_ADMIN_PASSWORD`. In development that's `admin` and `password`.
+
+Everywhere else, use a strong password and remove both settings once the admin is made. The password of an admin can only be changed in the database.
 
 ## Project layout
 | Path | Purpose |
@@ -54,8 +49,7 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | Service | Request | Who can use it | What it does |
 | --- | --- | --- | --- |
 | `Version` | `GetVersion` | Everyone | Version of the server |
-| `NoAuth` | `Register` | Everyone | Makes an account, which has to be approved by an admin |
-| | `Login` | Everyone | Logs in with a username or user code, and returns a session token |
+| `NoAuth` | `Login` | Everyone | Logs in with a username or user code, and returns a session token |
 | `Auth` | `WatchSessions` | Logged in | Streams your sessions |
 | | `GetThisSession` | Logged in | The session this request was made with |
 | | `LogoutHere` | Logged in | Ends this session |
@@ -65,10 +59,11 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `UpdateMyDetails` | Logged in | Changes your first name, last name, or alias |
 | | `SearchForUser` | `STAFF` and up | Finds active users. Admins find users in every state. |
 | `UserAdmin` | `SearchForUser` | `ADMIN` | Finds users in every state |
+| | `RegisterUser` | `ADMIN` | Adds a new user, who can log in right away |
 | | `UpdateUser` | `ADMIN` | Changes the first name, last name, or alias of a user |
 | | `ChangeUserPassword` | `ADMIN` | Changes a password, and logs the user out everywhere |
 | | `ResetPasswordAttempts` | `ADMIN` | Unlocks a user who used the wrong password too many times |
-| | `UpdateUserState` | `ADMIN` | Approves, disables, or deletes a user, and logs them out everywhere |
+| | `UpdateUserState` | `ADMIN` | Activates, disables, or deletes a user, and logs them out everywhere |
 | | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
 
 `WatchSessions` and `WatchMyDetails` are server streams, everything else is unary. All of them have a request in Bruno.
@@ -84,7 +79,7 @@ Update requests only change the fields that are sent. Sending a blank alias remo
 
 **Password attempts:** After `MAX_PASSWORD_ATTEMPTS` wrong passwords in a row, nobody can log in as that user until an admin uses `ResetPasswordAttempts` or `ChangeUserPassword`. Devices that are already logged in stay logged in. The right password sets the count back to 0.
 
-**State:** Only `ACTIVE` users can log in. The others are `PENDING_APPROVAL`, which new users start in, `DISABLED`, and `DELETED`. Deleted users stay in the database.
+**State:** Only `ACTIVE` users can log in, which new users start in. The others are `PENDING_APPROVAL`, `DISABLED`, and `DELETED`. Deleted users stay in the database.
 
 **Privileges:** From lowest to highest: `NONE`, `GUEST`, `STAFF`, `DOCTOR`, `ADMIN`. A user also has everything the lower ones can do. That's checked by comparing their numbers in the proto, so keep them in order.
 
@@ -156,7 +151,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 ### Fields
 Clients use `field` to show a problem next to the right input, so always set it if the problem is about something in the request.
 
-- **Names:** The same as the field in the request, so `user_code` is `USER_CODE`. Requests share them: `PASSWORD` is used by `Register`, `Login`, and `ChangeUserPassword`.
+- **Names:** The same as the field in the request, so `user_code` is `USER_CODE`. Requests share them: `PASSWORD` is used by `RegisterUser`, `Login`, and `ChangeUserPassword`.
 - **No field:** Leave it out if no single field is the problem, like `SERVER_ERROR` or having too many sessions. `NO_FIELD` is only there because protos need a 0, so never send it.
 - **More than one:** Invalid fields are all returned at once, with a problem for each. The exception is `UserAdmin`, where an invalid `user_uuid` is returned by itself, because people don't type those. If a problem is about a combination of fields, send it once for each of them. For example, a failed login is sent for both `USERNAME` and `PASSWORD`, so nobody can tell which one was wrong.
 - **In clients:** Show problems without a field, or with one that has no input on the screen, as a general message.
@@ -179,7 +174,7 @@ Everything is in the `users` collection. Its indexes are made when the server st
 - Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session.
 
 ## Configuration
-Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP` and `MONGO_DIRECT`. The ones for development are in `local-dev/env`.
+Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`, `MONGO_DIRECT`, and the ones for the first admin. The ones for development are in `local-dev/env`.
 
 | Variable | Development | Purpose |
 | --- | --- | --- |
@@ -191,6 +186,7 @@ Everything is set with environment variables, and all of them are required excep
 | `MONGO_DB` | transcription | Name of the database |
 | `MONGO_INITDB_ROOT_USERNAME` | See `db.env` | Username for MongoDB |
 | `MONGO_INITDB_ROOT_PASSWORD` | See `db.env` | Password for MongoDB |
+| `FIRST_ADMIN_USERNAME`, `FIRST_ADMIN_PASSWORD` | admin, password | [Made when the server starts](#making-the-first-admin) if there are no admins |
 | `MONGO_PING_TIMEOUT_SECONDS` | 10 | How long to wait for MongoDB when starting |
 | `SERVER_PASSWORD_COST` | 10 | bcrypt cost, 4 to 32. Each step takes twice as long. |
 | `USERNAME_MIN_LEN`, `USERNAME_MAX_LEN` | 3, 32 | Length of usernames |

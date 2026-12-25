@@ -35,6 +35,24 @@ func (s *Server) SearchForUser(ctx context.Context, req *genuser.SearchForUserRe
 	return service.SvcSearchForUser(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req)
 }
 
+// RegisterUser adds a new user
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genuser.RegisterUserResponse:
+//   - error:
+func (s *Server) RegisterUser(ctx context.Context, req *genuser.RegisterUserRequest) (*genuser.RegisterUserResponse, error) {
+	log.Debug("Received admin RegisterUser request")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcRegisterUser(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req), nil
+}
+
 // UpdateUser changes the details of a user
 //
 // # Parameters

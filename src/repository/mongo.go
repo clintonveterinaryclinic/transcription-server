@@ -77,6 +77,32 @@ func RegisterUser(ctx context.Context, db *mongo.Database, dbUser user.DBUser) *
 	}}}
 }
 
+// AdminExists checks if there is at least one admin, in any state.
+//
+// # Parameters
+//
+//   - ctx:
+//   - db: DB Client
+//
+// # Returns
+//
+//   - bool: False if there was a problem
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func AdminExists(ctx context.Context, db *mongo.Database) (bool, *genutil.Problem) {
+	count, err := db.Collection(user.Collection).CountDocuments(ctx,
+		bson.M{"privileges": genuser.Privileges_ADMIN}, options.Count().SetLimit(1))
+	if err != nil {
+		// Only log the details, clients shouldn't see database errors
+		log.Error("Unable to check if there are admins:")
+		log.Error("%v", err)
+		return false, &genutil.Problem{
+			ProblemType: genutil.ProblemType_SERVER_ERROR,
+			Message:     "Unable to look up admins. Try again later.",
+		}
+	}
+	return count > 0, nil
+}
+
 // FindUserByUUID gets the user with this uuid, or a problem that is safe to
 // send to the client: SERVER_ERROR if the
 // database failed. The problem is nil if the user was found.
