@@ -12,6 +12,7 @@ Users, logging in, and sessions are done. Recordings and transcriptions aren't w
 - [Errors](#errors)
 - [Database](#database)
 - [Configuration](#configuration)
+- [Deploying](#deploying)
 - [Tests](#tests)
 - [Adding a request](#adding-a-request)
 - [Known limitations](#known-limitations)
@@ -29,6 +30,8 @@ Only admins can add users, so the server makes the first one when it starts. If 
 
 Everywhere else, use a strong password and remove both settings once the admin is made. The password of an admin can only be changed in the database.
 
+Servers that start at the same time make the admin together, as long as they have the same settings.
+
 ## Project layout
 | Path | Purpose |
 | --- | --- |
@@ -39,6 +42,7 @@ Everywhere else, use a strong password and remove both settings once the admin i
 | `src/repository` | Every database query |
 | `src/model` | What is stored in the database, and how types like enums are stored |
 | `src/mongowrap` | Connects to MongoDB |
+| `src/mongotest` | Makes databases for tests |
 | `src/util` | Passwords, random strings, and input validation |
 | `src/log` | Logging |
 | `src/generated` | Generated from the protos. Not committed, don't edit it. |
@@ -95,6 +99,8 @@ These can only be done in the database itself, even by other admins:
 
 ### Searching
 A search matches users that have every word somewhere in their username, first name, last name, alias, or user code. The order of the words and the case don't matter. A blank search matches everyone. Results are sorted by state, then first name, then UUID.
+
+A search looks at every user, because a normal index can't find the middle of a word. With 50,000 users that takes about 40 ms, so it doesn't need a search index.
 
 These fields are saved together in `searchable`. If you change one of them in the database, change `searchable` too.
 
@@ -178,6 +184,7 @@ Requests that are refused, streams that end, and searches that fail return a gRP
 | `Unauthenticated` | The session token is missing, wrong, or expired. Log in again. |
 | `PermissionDenied` | The user doesn't have the privileges for this |
 | `ResourceExhausted` | Too many open streams |
+| `InvalidArgument` | The search is too long |
 | `Unavailable` | The database had a problem. The session may still be valid, so try again later. |
 
 Database errors are only logged, and never sent to the client.
@@ -194,8 +201,21 @@ The indexes are made when the server starts.
 - Enums are saved as their name, like `"DOCTOR"`, and UUIDs as binary. `src/model/registry.go` does the conversion, so use the Go types in queries, not strings.
 - Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session.
 
+### The account of the server
+The server has its own MongoDB account, which only has the `readWrite` role on the database in `MONGO_DB`. That way, a leaked password can't be used to touch anything else. In development, the healthcheck in `local-dev/docker-compose.yaml` makes it. Everywhere else, make it once as root:
+```js
+db.getSiblingDB("admin").createUser({
+  user: "<MONGO_USERNAME>",
+  pwd: passwordPrompt(),
+  roles: [{ role: "readWrite", db: "<MONGO_DB>" }],
+})
+```
+Never give the root account to the server. The tests do use it, because they make and drop their own databases.
+
 ## Configuration
 Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`, `MONGO_DIRECT`, and the ones for the first admin. The ones for development are in `local-dev/env`.
+
+The server checks them when it starts, and stops if a number is out of range. New ones need a check in `getProblems` in `src/config/server_config.go`.
 
 | Variable | Development | Purpose |
 | --- | --- | --- |
@@ -205,11 +225,10 @@ Everything is set with environment variables, and all of them are required excep
 | `MONGO_REPLICA_SET` | rs0 | Name of the replica set |
 | `MONGO_DIRECT` | | `true` to only connect to the host in `MONGO_REPLICA_URIS`, see [below](#running-outside-of-the-dev-container). Needs exactly one host. |
 | `MONGO_DB` | transcription | Name of the database |
-| `MONGO_INITDB_ROOT_USERNAME` | See `db.env` | Username for MongoDB |
-| `MONGO_INITDB_ROOT_PASSWORD` | See `db.env` | Password for MongoDB |
+| `MONGO_USERNAME`, `MONGO_PASSWORD` | See `db.env` | [Account](#the-account-of-the-server) for MongoDB |
 | `FIRST_ADMIN_USERNAME`, `FIRST_ADMIN_PASSWORD` | admin, password | [Made when the server starts](#making-the-first-admin) if there are no admins |
 | `MONGO_PING_TIMEOUT_SECONDS` | 10 | How long to wait for MongoDB when starting |
-| `SERVER_PASSWORD_COST` | 10 | bcrypt cost, 4 to 32. Each step takes twice as long. |
+| `SERVER_PASSWORD_COST` | 10 | bcrypt cost, 4 to 31. Each step takes twice as long. |
 | `USERNAME_MIN_LEN`, `USERNAME_MAX_LEN` | 3, 32 | Length of usernames |
 | `FIRSTNAME_MIN_LEN`, `FIRSTNAME_MAX_LEN` | 1, 32 | Length of first names |
 | `LASTNAME_MIN_LEN`, `LASTNAME_MAX_LEN` | 1, 32 | Length of last names |
@@ -218,9 +237,10 @@ Everything is set with environment variables, and all of them are required excep
 | `ROOM_NAME_MIN_LEN`, `ROOM_NAME_MAX_LEN` | 1, 32 | Length of room names |
 | `USER_CODE_MIN`, `USER_CODE_MAX` | 1, 9999 | Range of user codes |
 | `USER_SEARCH_MAX_RESULTS` | 50 | Max number of users a search returns |
+| `USER_SEARCH_MAX_LEN` | 100 | Longest search that is allowed, in characters |
 | `MAX_SESSIONS` | 5 | Max number of sessions per user |
 | `MAX_PASSWORD_ATTEMPTS` | 5 | Wrong passwords in a row before a user is locked out |
-| `SESSION_TOKEN_LEN` | 32 | Length of session tokens |
+| `SESSION_TOKEN_LEN` | 32 | Length of session tokens, at least 21 so they can't be guessed |
 | `SESSION_LENGTH_SECONDS` | 604800 | How long a session lasts, 7 days |
 | `WATCH_SESSIONS_POLLING_PERIOD_S` | 1 | How often `WatchSessions` removes expired sessions |
 | `MAX_OPEN_STREAMS` | 500 | Max number of open streams, from all users together |
@@ -234,13 +254,25 @@ go run .
 ```
 Stop the dev container first, because it uses port 8081 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
 
+## Deploying
+The server doesn't encrypt anything. Without TLS, anyone on the network can read passwords and session tokens. **Don't use it outside of development until all of these are true:**
+- [ ] A proxy that supports gRPC, like nginx or Caddy, is in front of the server and does the TLS.
+- [ ] Clients connect to the proxy with `https://`. The app only uses TLS if the host starts with that.
+- [ ] The server can't be reached without the proxy. If they are on the same computer, set `SERVER_GRPC_IP=127.0.0.1`. Otherwise, the network between them has to be private and trusted.
+- [ ] The proxy doesn't close quiet streams. They can go hours without sending anything, and nginx stops them after 60 seconds by default (`grpc_read_timeout`).
+- [ ] MongoDB can't be reached from outside, and doesn't use the passwords from `db.env`.
+- [ ] The server uses [its own MongoDB account](#the-account-of-the-server), not root.
+- [ ] `FIRST_ADMIN_USERNAME` and `FIRST_ADMIN_PASSWORD` are [removed](#making-the-first-admin) after the first start.
+
+To check the first three, connect from another computer. `https://` has to work through the proxy, and the server's own port has to be closed.
+
 ## Tests
 Run these in a dev container terminal, with the databases started:
 ```
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./src/...
 ```
-The repository, login, admin, and room tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, and room tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 
@@ -260,7 +292,7 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 `local-dev` is its own repo, so commit and push the changes there too.
 
 ## Known limitations
-- Connections aren't encrypted. Use a proxy with TLS in front of the server outside of development.
+- The server can't encrypt connections by itself, see [Deploying](#deploying).
 - Anyone who knows a username or user code can lock that user out by using wrong passwords. If the only admin is locked out, set their `password_attempts` to 0 in the database.
 - Disabled and deleted users are told that their account hasn't been approved yet when they log in.
 - The last admin can disable themselves. That can only be undone in the database.

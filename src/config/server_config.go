@@ -2,10 +2,14 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"sync"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type ServerConfig struct {
@@ -19,8 +23,8 @@ type ServerConfig struct {
 	MongoHosts              []string `env:"MONGO_REPLICA_URIS,required"`
 	MongoReplicaSet         string   `env:"MONGO_REPLICA_SET,required"`
 	MongoDB                 string   `env:"MONGO_DB,required"`
-	MongoUsername           string   `env:"MONGO_INITDB_ROOT_USERNAME,required"`
-	MongoPassword           string   `env:"MONGO_INITDB_ROOT_PASSWORD,required" json:"-"` // kept out of the logs
+	MongoUsername           string   `env:"MONGO_USERNAME,required"`
+	MongoPassword           string   `env:"MONGO_PASSWORD,required" json:"-"` // kept out of the logs
 	MongoPingTimeoutSeconds int      `env:"MONGO_PING_TIMEOUT_SECONDS,required"`
 
 	// Only use the host in MongoHosts, instead of the ones the replica set says it
@@ -52,6 +56,9 @@ type ServerConfig struct {
 
 	// Max number of users returned by a search
 	UserSearchMaxResults int64 `env:"USER_SEARCH_MAX_RESULTS,required"`
+
+	// Longest search that is allowed, every word in it takes extra work
+	UserSearchMaxLen int `env:"USER_SEARCH_MAX_LEN,required"`
 
 	// Max number of sessions a user can have at once
 	MaxSessions int `env:"MAX_SESSIONS,required"`
@@ -99,19 +106,75 @@ func GetServerConfig() *ServerConfig {
 
 		log.Info("Config: %s", val)
 
-		if server_config.PasswordHashCost < 4 || server_config.PasswordHashCost > 32 {
-			log.Abort("Server password hash cost must be in the range [4 .. 32], per bcrypt.")
-		}
-		if server_config.MaxPasswordAttempts < 1 {
-			log.Abort("MAX_PASSWORD_ATTEMPTS must be at least 1, otherwise nobody can log in.")
-		}
-		if server_config.WatchSessionsPollingPeriodS < 1 {
-			log.Abort("WATCH_SESSIONS_POLLING_PERIOD_S must be at least 1.")
-		}
-		if server_config.MaxOpenStreams < 1 {
-			log.Abort("MAX_OPEN_STREAMS must be at least 1.")
+		if problems := server_config.getProblems(); len(problems) > 0 {
+			log.Error("The server config has settings that aren't allowed:")
+			for _, problem := range problems {
+				log.Error("%s", problem)
+			}
+			log.Abort("Fix them and start the server again.")
 		}
 	})
 
 	return &server_config
+}
+
+// Shortest session token that can't be guessed, 128 bits with the characters of
+// util.MakeRandomString
+const minSessionTokenLen = 21
+
+// Clients send the token with every request, so keep it small
+const maxSessionTokenLen = 1024
+
+// More doesn't fit in a time.Duration
+const maxSeconds = int64(math.MaxInt64 / time.Second)
+
+// getProblems checks that every number is in a range that works. Without this,
+// the server would start and then fail, or refuse everyone.
+//
+// # Returns
+//
+//   - []string: Every problem. Empty if there are none.
+func (c *ServerConfig) getProblems() []string {
+	var problems []string
+	check := func(name string, value, minimum, maximum int64) {
+		if value < minimum || value > maximum {
+			if maximum == math.MaxInt64 {
+				problems = append(problems, fmt.Sprintf("%s is %d, but must be at least %d", name, value, minimum))
+			} else {
+				problems = append(problems, fmt.Sprintf("%s is %d, but must be from %d to %d", name, value, minimum, maximum))
+			}
+		}
+	}
+	// The min has to be at least 1, and the max can't be lower than the min
+	checkRange := func(name string, minimum, maximum int, highest int64) {
+		check(name+"_MIN", int64(minimum), 1, highest)
+		check(name+"_MAX", int64(maximum), max(int64(minimum), 1), highest)
+	}
+	checkLen := func(name string, minimum, maximum int, highest int64) {
+		check(name+"_MIN_LEN", int64(minimum), 1, highest)
+		check(name+"_MAX_LEN", int64(maximum), max(int64(minimum), 1), highest)
+	}
+	const unlimited = math.MaxInt64
+
+	check("SERVER_GRPC_PORT", int64(c.ServerPort), 1, math.MaxUint16)
+	check("SERVER_PASSWORD_COST", int64(c.PasswordHashCost), int64(bcrypt.MinCost), int64(bcrypt.MaxCost))
+	check("MONGO_PING_TIMEOUT_SECONDS", int64(c.MongoPingTimeoutSeconds), 1, maxSeconds)
+
+	checkLen("USERNAME", c.UsernameMinLen, c.UsernameMaxLen, unlimited)
+	checkLen("FIRSTNAME", c.FirstNameMinLen, c.FirstNameMaxLen, unlimited)
+	checkLen("LASTNAME", c.LastNameMinLen, c.LastNameMaxLen, unlimited)
+	checkLen("ALIAS", c.AliasMinLen, c.AliasMaxLen, unlimited)
+	checkLen("PASSWORD", c.PasswordMinLen, c.PasswordMaxLen, 72) // bcrypt can't do more
+	checkLen("ROOM_NAME", c.RoomNameMinLen, c.RoomNameMaxLen, unlimited)
+	checkRange("USER_CODE", c.UserCodeMin, c.UserCodeMax, math.MaxInt32)
+
+	check("USER_SEARCH_MAX_RESULTS", c.UserSearchMaxResults, 1, unlimited)
+	check("USER_SEARCH_MAX_LEN", int64(c.UserSearchMaxLen), 1, unlimited)
+	check("MAX_SESSIONS", int64(c.MaxSessions), 1, unlimited)
+	check("MAX_PASSWORD_ATTEMPTS", int64(c.MaxPasswordAttempts), 1, unlimited)
+	check("SESSION_TOKEN_LEN", int64(c.SessionTokenLen), minSessionTokenLen, maxSessionTokenLen)
+	check("SESSION_LENGTH_SECONDS", c.SessionLengthSeconds, 1, maxSeconds)
+	check("WATCH_SESSIONS_POLLING_PERIOD_S", int64(c.WatchSessionsPollingPeriodS), 1, maxSeconds)
+	check("MAX_OPEN_STREAMS", int64(c.MaxOpenStreams), 1, unlimited)
+	return problems
 }

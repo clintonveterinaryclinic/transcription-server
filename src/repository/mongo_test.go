@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -11,9 +10,8 @@ import (
 	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
-	"github.com/clintonveterinaryclinic/transcription-server/src/model"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
-	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
+	"github.com/clintonveterinaryclinic/transcription-server/src/mongotest"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -21,41 +19,6 @@ import (
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
-
-// testDB connects to the MongoDB in the environment and returns a new, empty
-// database with the user indexes. It is dropped when the test ends, so the
-// database in MONGO_DB is never touched. Skips the test if the environment
-// isn't set, see local-dev/env.
-//
-// # Parameters
-//
-//   - t:
-//
-// # Returns
-//
-//   - *mongo.Database:
-func testDB(t *testing.T) *mongo.Database {
-	t.Helper()
-	if os.Getenv("MONGO_REPLICA_URIS") == "" {
-		t.Skip("MONGO_REPLICA_URIS is not set, skipping tests that need MongoDB")
-	}
-
-	client := mongowrap.GetClient(config.GetServerConfig(), model.NewRegistry())
-	db := client.Database("repository_test_" + uuid.NewString())
-	t.Cleanup(func() {
-		// t.Context() is already canceled during cleanup
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := db.Drop(ctx); err != nil {
-			t.Errorf("unable to drop %s: %v", db.Name(), err)
-		}
-		if err := client.Disconnect(ctx); err != nil {
-			t.Errorf("unable to disconnect: %v", err)
-		}
-	})
-	user.ApplyIndexes(t.Context(), db)
-	return db
-}
 
 // newUser is a valid user with this username and state
 //
@@ -129,7 +92,7 @@ func checkUser(t *testing.T, got *user.DBUser, problem *genutil.Problem, want us
 //
 //   - t:
 func TestFindUser(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 
 	// One user with every optional field set, and one with none
 	full := newUser("trinity", genuser.State_ACTIVE)
@@ -176,7 +139,7 @@ func TestFindUser(t *testing.T) {
 //
 //   - t:
 func TestRegisterUserDuplicates(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	existing := newUser("neo", genuser.State_ACTIVE)
 	existing.UserCode = new(1)
 	register(t, db, existing)
@@ -224,7 +187,7 @@ func TestRegisterUserDuplicates(t *testing.T) {
 //
 //   - t:
 func TestGetAllUsersInState(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	register(t, db, newUser("neo", genuser.State_ACTIVE))
 	register(t, db, newUser("trinity", genuser.State_ACTIVE))
 	register(t, db, newUser("cypher", genuser.State_DELETED))
@@ -263,7 +226,7 @@ func TestGetAllUsersInState(t *testing.T) {
 //
 //   - t:
 func TestSearchUsers(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 
 	// The usernames are in the opposite order of the first names. The two
 	// Jonathans only differ by UUID.
@@ -340,7 +303,7 @@ func TestSearchUsers(t *testing.T) {
 //
 //   - t:
 func TestSessions(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	maxSessions := config.GetServerConfig().MaxSessions
 
 	newSession := func(device string, expiresIn time.Duration) user.Session {
@@ -515,7 +478,7 @@ func TestSessions(t *testing.T) {
 //
 //   - t:
 func TestFindUserByHashedSessionToken(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	// Tokens start with the username they belong to
 	addUser := func(username string, state genuser.State) {
 		dbUser := newUser(username, state)
@@ -562,7 +525,7 @@ func TestFindUserByHashedSessionToken(t *testing.T) {
 //
 //   - t:
 func TestUpdateUserDetails(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	userCode := 0
 	addUser := func(username string) user.DBUser {
 		userCode++
@@ -629,7 +592,7 @@ func TestUpdateUserDetails(t *testing.T) {
 //
 //   - t:
 func TestAdminUpdates(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	addUser := func(username string, privileges *genuser.Privileges) user.DBUser {
 		dbUser := newUser(username, genuser.State_ACTIVE)
 		dbUser.Privileges = privileges
@@ -731,7 +694,7 @@ func TestAdminUpdates(t *testing.T) {
 //
 //   - t:
 func TestWatchUser(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	want, other := newUser("neo", genuser.State_ACTIVE), newUser("trinity", genuser.State_ACTIVE)
@@ -786,7 +749,7 @@ func TestWatchUser(t *testing.T) {
 //
 //   - t:
 func TestDatabaseErrors(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 

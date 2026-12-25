@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
@@ -151,7 +153,7 @@ func getUniquenessProblems(ctx context.Context, db *mongo.Database, dbUser *user
 // # Returns
 //
 //   - *genuser.SearchForUserResponse: Users that match the search. Nil if there was an error.
-//   - error: gRPC error that is safe to send to the client. Unavailable if the database failed.
+//   - error: gRPC error that is safe to send to the client. Unavailable if the database failed, and InvalidArgument if the query is too long.
 func SvcSearchForUser(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, req *genuser.SearchForUserRequest) (*genuser.SearchForUserResponse, error) {
 	// Also the order of the results
 	states := []genuser.State{genuser.State_ACTIVE}
@@ -163,7 +165,11 @@ func SvcSearchForUser(ctx context.Context, db *mongo.Database, dbUser *user.DBUs
 		)
 	}
 
-	found, problem := repository.SearchUsers(ctx, db, req.GetQuery(), config.GetServerConfig().UserSearchMaxResults, states)
+	cfg := config.GetServerConfig()
+	if utf8.RuneCountInString(req.GetQuery()) > cfg.UserSearchMaxLen {
+		return nil, status.Error(codes.InvalidArgument, "The search can be at most "+strconv.Itoa(cfg.UserSearchMaxLen)+" characters long")
+	}
+	found, problem := repository.SearchUsers(ctx, db, req.GetQuery(), cfg.UserSearchMaxResults, states)
 	if problem != nil {
 		return nil, status.Error(codes.Unavailable, problem.GetMessage())
 	}

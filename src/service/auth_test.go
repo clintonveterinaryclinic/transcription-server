@@ -1,17 +1,13 @@
 package service
 
 import (
-	"context"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
-	"github.com/clintonveterinaryclinic/transcription-server/src/model"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
-	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
+	"github.com/clintonveterinaryclinic/transcription-server/src/mongotest"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/clintonveterinaryclinic/transcription-server/src/util"
 	"github.com/google/uuid"
@@ -29,22 +25,7 @@ import (
 //
 //   - t:
 func TestPasswordAttempts(t *testing.T) {
-	if os.Getenv("MONGO_REPLICA_URIS") == "" {
-		t.Skip("MONGO_REPLICA_URIS is not set, skipping tests that need MongoDB")
-	}
-	cfg := config.GetServerConfig()
-	client := mongowrap.GetClient(cfg, model.NewRegistry())
-	db := client.Database("service_test_" + uuid.NewString())
-	t.Cleanup(func() {
-		// t.Context() is already canceled during cleanup
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := db.Drop(ctx); err != nil {
-			t.Errorf("unable to drop %s: %v", db.Name(), err)
-		}
-		client.Disconnect(ctx)
-	})
-	user.ApplyIndexes(t.Context(), db)
+	db, cfg := mongotest.NewDB(t), config.GetServerConfig()
 
 	const password = "Passw0rd!"
 	hashed, err := util.HashPassword(password)

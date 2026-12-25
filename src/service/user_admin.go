@@ -53,7 +53,7 @@ func SvcRegisterUser(ctx context.Context, db *mongo.Database, admin *user.DBUser
 //
 // # Returns
 //
-//   - *genutil.ProblemList: Why the admin wasn't made. Nil if they were, or if it wasn't needed.
+//   - *genutil.ProblemList: Why the admin wasn't made. Nil if there is one now, or if the config doesn't have one.
 func MakeFirstAdmin(ctx context.Context, db *mongo.Database, cfg *config.ServerConfig) *genutil.ProblemList {
 	exists, problem := repository.AdminExists(ctx, db)
 	if problem != nil {
@@ -69,6 +69,10 @@ func MakeFirstAdmin(ctx context.Context, db *mongo.Database, cfg *config.ServerC
 
 	admin, problems := registerUser(ctx, db, "First", "Admin", cfg.FirstAdminUsername, cfg.FirstAdminPassword, nil, nil, new(genuser.Privileges_ADMIN))
 	if problems != nil {
+		// Another server that started at the same time may have just made them
+		if exists, problem := repository.AdminExists(ctx, db); problem == nil && exists {
+			return nil
+		}
 		return problems
 	}
 	log.Info("Made the first admin, %s", admin.Username)

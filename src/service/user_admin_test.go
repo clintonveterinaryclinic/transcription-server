@@ -1,46 +1,24 @@
 package service
 
 import (
-	"context"
-	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
-	"github.com/clintonveterinaryclinic/transcription-server/src/model"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
-	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
+	"github.com/clintonveterinaryclinic/transcription-server/src/mongotest"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/google/uuid"
-	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
-
-// testDB makes an empty database that is dropped after the test. Skips the test
-// if there is no MongoDB.
-func testDB(t *testing.T) *mongo.Database {
-	t.Helper()
-	if os.Getenv("MONGO_REPLICA_URIS") == "" {
-		t.Skip("MONGO_REPLICA_URIS is not set, skipping tests that need MongoDB")
-	}
-	client := mongowrap.GetClient(config.GetServerConfig(), model.NewRegistry())
-	db := client.Database("service_test_" + uuid.NewString())
-	t.Cleanup(func() {
-		// t.Context() is already canceled during cleanup
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := db.Drop(ctx); err != nil {
-			t.Errorf("unable to drop %s: %v", db.Name(), err)
-		}
-		client.Disconnect(ctx)
-	})
-	user.ApplyIndexes(t.Context(), db)
-	return db
-}
 
 // TestUserNotFoundField checks that admin requests name the user_uuid field when
 // the user doesn't exist, and that requests without that field don't
@@ -49,7 +27,7 @@ func testDB(t *testing.T) *mongo.Database {
 //
 //   - t:
 func TestUserNotFoundField(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	ctx, admin, missing := t.Context(), &user.DBUser{Username: "admin"}, uuid.New()
 	id := missing.String()
 	for _, test := range []struct {
@@ -79,7 +57,7 @@ func TestUserNotFoundField(t *testing.T) {
 //
 //   - t:
 func TestRegisterUser(t *testing.T) {
-	db, admin := testDB(t), &user.DBUser{Username: "admin"}
+	db, admin := mongotest.NewDB(t), &user.DBUser{Username: "admin"}
 	request := &genuser.RegisterUserRequest{Username: " Neo ", FirstName: "Thomas", LastName: "Anderson", UserCode: new(int32(42)), Password: "Passw0rd!", Privileges: new(genuser.Privileges_DOCTOR)}
 
 	got := SvcRegisterUser(t.Context(), db, admin, request).GetUser()
@@ -116,7 +94,7 @@ func TestRegisterUser(t *testing.T) {
 //
 //   - t:
 func TestMakeFirstAdmin(t *testing.T) {
-	db, cfg := testDB(t), *config.GetServerConfig()
+	db, cfg := mongotest.NewDB(t), *config.GetServerConfig()
 	exists := func(username string) bool {
 		found, problem := repository.FindByUsername(t.Context(), db, username)
 		if problem != nil {
@@ -146,5 +124,58 @@ func TestMakeFirstAdmin(t *testing.T) {
 	cfg.FirstAdminUsername = "second"
 	if problems := MakeFirstAdmin(t.Context(), db, &cfg); problems != nil || exists("second") {
 		t.Errorf("made another admin, problems: %v", problems)
+	}
+}
+
+// TestMakeFirstAdminTogether checks that servers that start at the same time make
+// one admin together, and that none of them fail
+//
+// # Parameters
+//
+//   - t:
+func TestMakeFirstAdminTogether(t *testing.T) {
+	db, cfg := mongotest.NewDB(t), *config.GetServerConfig()
+	cfg.FirstAdminUsername, cfg.FirstAdminPassword = "first", "Passw0rd!"
+
+	var servers sync.WaitGroup
+	for range 8 {
+		servers.Go(func() {
+			if problems := MakeFirstAdmin(t.Context(), db, &cfg); problems != nil {
+				t.Errorf("a server wouldn't start: %v", problems)
+			}
+		})
+	}
+	servers.Wait()
+
+	admins, err := db.Collection(user.Collection).CountDocuments(t.Context(), bson.M{"privileges": genuser.Privileges_ADMIN})
+	if err != nil || admins != 1 {
+		t.Errorf("got %d admins, %v", admins, err)
+	}
+
+	// Someone else with that username isn't an admin, so that is still a problem
+	other := mongotest.NewDB(t)
+	if _, problems := registerUser(t.Context(), other, "Not", "Admin", "first", "Passw0rd!", nil, nil, new(genuser.Privileges_STAFF)); problems != nil {
+		t.Fatal(problems)
+	}
+	if problems := MakeFirstAdmin(t.Context(), other, &cfg); problems == nil {
+		t.Errorf("no problem when the username belongs to someone who isn't an admin")
+	}
+}
+
+// TestSearchLength checks that a search that is too long is refused, before it
+// gets to the database
+//
+// # Parameters
+//
+//   - t:
+func TestSearchLength(t *testing.T) {
+	db, dbUser := mongotest.NewDB(t), &user.DBUser{Username: "neo"}
+	maxLen := config.GetServerConfig().UserSearchMaxLen
+	for length, want := range map[int]codes.Code{0: codes.OK, maxLen: codes.OK, maxLen + 1: codes.InvalidArgument} {
+		// Counts characters, not bytes
+		_, err := SvcSearchForUser(t.Context(), db, dbUser, &genuser.SearchForUserRequest{Query: strings.Repeat("é", length)})
+		if got := status.Code(err); got != want {
+			t.Errorf("%d characters: got %v, want %s", length, err, want)
+		}
 	}
 }

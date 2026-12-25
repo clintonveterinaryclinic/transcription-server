@@ -1,0 +1,71 @@
+package config
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+// valid is a config without problems
+func valid() ServerConfig {
+	return ServerConfig{
+		ServerPort: 50051, PasswordHashCost: 10, MongoPingTimeoutSeconds: 10,
+		UsernameMinLen: 3, UsernameMaxLen: 32, FirstNameMinLen: 1, FirstNameMaxLen: 32,
+		LastNameMinLen: 1, LastNameMaxLen: 32, AliasMinLen: 1, AliasMaxLen: 32,
+		PasswordMinLen: 8, PasswordMaxLen: 72, RoomNameMinLen: 1, RoomNameMaxLen: 1,
+		UserCodeMin: 1, UserCodeMax: math.MaxInt32,
+		UserSearchMaxResults: 50, UserSearchMaxLen: 100, MaxSessions: 5, MaxPasswordAttempts: 5,
+		SessionTokenLen: 21, SessionLengthSeconds: 604800, WatchSessionsPollingPeriodS: 1, MaxOpenStreams: 500,
+	}
+}
+
+// TestGetProblems checks that every setting that doesn't work is refused by name
+//
+// # Parameters
+//
+//   - t:
+func TestGetProblems(t *testing.T) {
+	config := valid()
+	if problems := config.getProblems(); len(problems) > 0 {
+		t.Errorf("valid config: got %q", problems)
+	}
+
+	for want, change := range map[string]func(*ServerConfig){
+		"SERVER_GRPC_PORT is 0":                func(c *ServerConfig) { c.ServerPort = 0 },
+		"SERVER_GRPC_PORT is 65536":            func(c *ServerConfig) { c.ServerPort = 65536 },
+		"SERVER_PASSWORD_COST is 3":            func(c *ServerConfig) { c.PasswordHashCost = 3 },
+		"SERVER_PASSWORD_COST is 32":           func(c *ServerConfig) { c.PasswordHashCost = 32 },
+		"MONGO_PING_TIMEOUT_SECONDS is 0":      func(c *ServerConfig) { c.MongoPingTimeoutSeconds = 0 },
+		"USERNAME_MIN_LEN is 0":                func(c *ServerConfig) { c.UsernameMinLen = 0 },
+		"USERNAME_MAX_LEN is 2":                func(c *ServerConfig) { c.UsernameMaxLen = 2 },
+		"FIRSTNAME_MAX_LEN is 0":               func(c *ServerConfig) { c.FirstNameMaxLen = 0 },
+		"LASTNAME_MAX_LEN is -1":               func(c *ServerConfig) { c.LastNameMaxLen = -1 },
+		"ALIAS_MIN_LEN is -1":                  func(c *ServerConfig) { c.AliasMinLen = -1 },
+		"PASSWORD_MAX_LEN is 73":               func(c *ServerConfig) { c.PasswordMaxLen = 73 },
+		"PASSWORD_MAX_LEN is 7":                func(c *ServerConfig) { c.PasswordMaxLen = 7 },
+		"ROOM_NAME_MAX_LEN is 0":               func(c *ServerConfig) { c.RoomNameMaxLen = 0 },
+		"USER_CODE_MIN is 0":                   func(c *ServerConfig) { c.UserCodeMin = 0 },
+		"USER_CODE_MAX is 2147483648":          func(c *ServerConfig) { c.UserCodeMax = math.MaxInt32 + 1 },
+		"USER_SEARCH_MAX_RESULTS is 0":         func(c *ServerConfig) { c.UserSearchMaxResults = 0 },
+		"USER_SEARCH_MAX_LEN is 0":             func(c *ServerConfig) { c.UserSearchMaxLen = 0 },
+		"MAX_SESSIONS is 0":                    func(c *ServerConfig) { c.MaxSessions = 0 },
+		"MAX_PASSWORD_ATTEMPTS is 0":           func(c *ServerConfig) { c.MaxPasswordAttempts = 0 },
+		"SESSION_TOKEN_LEN is -1":              func(c *ServerConfig) { c.SessionTokenLen = -1 },
+		"SESSION_TOKEN_LEN is 20":              func(c *ServerConfig) { c.SessionTokenLen = 20 },
+		"SESSION_LENGTH_SECONDS is 0":          func(c *ServerConfig) { c.SessionLengthSeconds = 0 },
+		"SESSION_LENGTH_SECONDS is 9":          func(c *ServerConfig) { c.SessionLengthSeconds = math.MaxInt64 },
+		"WATCH_SESSIONS_POLLING_PERIOD_S is 0": func(c *ServerConfig) { c.WatchSessionsPollingPeriodS = 0 },
+		"MAX_OPEN_STREAMS is 0":                func(c *ServerConfig) { c.MaxOpenStreams = 0 },
+	} {
+		config := valid()
+		change(&config)
+		if problems := config.getProblems(); len(problems) != 1 || !strings.HasPrefix(problems[0], want) {
+			t.Errorf("got %q, want only %q", problems, want)
+		}
+	}
+
+	// All of them at once
+	if problems := (&ServerConfig{}).getProblems(); len(problems) < 20 {
+		t.Errorf("empty config: only got %q", problems)
+	}
+}

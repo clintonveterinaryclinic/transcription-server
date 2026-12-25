@@ -9,6 +9,7 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
+	"github.com/clintonveterinaryclinic/transcription-server/src/mongotest"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -54,7 +55,7 @@ func addMicrophoneServer(t *testing.T, db *mongo.Database, count int) microphone
 //
 //   - t:
 func TestChangeRooms(t *testing.T) {
-	db, admin, ctx := testDB(t), &user.DBUser{Username: "admin"}, t.Context()
+	db, admin, ctx := mongotest.NewDB(t), &user.DBUser{Username: "admin"}, t.Context()
 	room.ApplyIndexes(ctx, db)
 	server := addMicrophoneServer(t, db, 2)
 	mic := func(server, mic uuid.UUID) *genroom.RoomMicrophone {
@@ -145,7 +146,7 @@ func TestChangeRooms(t *testing.T) {
 //
 //   - t:
 func TestWatchRooms(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	room.ApplyIndexes(t.Context(), db)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

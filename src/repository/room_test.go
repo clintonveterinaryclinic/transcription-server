@@ -6,6 +6,7 @@ import (
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
+	"github.com/clintonveterinaryclinic/transcription-server/src/mongotest"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -39,7 +40,7 @@ func insert(t *testing.T, db *mongo.Database, collection, name string, document 
 //
 //   - t:
 func TestRoomIndexes(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	room.ApplyIndexes(t.Context(), db)
 	server, mic := uuid.New(), uuid.New()
 	with := func(server, mic uuid.UUID) *room.Microphone {
@@ -71,7 +72,7 @@ func TestRoomIndexes(t *testing.T) {
 //
 //   - t:
 func TestMicrophoneServerIndexes(t *testing.T) {
-	db := testDB(t)
+	db := mongotest.NewDB(t)
 	microphone.ApplyIndexes(t.Context(), db)
 
 	first := microphone.DBMicrophoneServer{
