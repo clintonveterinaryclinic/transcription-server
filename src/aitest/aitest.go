@@ -147,8 +147,19 @@ func (s *Server) Analyze(req *genbackendanalysis.AnalyzeRequest, stream grpc.Ser
 	s.Analyzed.Store(req)
 	s.TimesAsked.Add(1)
 	picked := map[int32]*int32{}
+	known := map[int32]bool{}
+	for _, answer := range req.Known {
+		known[answer.Question] = true
+		picked[answer.Question] = nil
+		if result, isOption := answer.Result.(*genbackendanalysis.Answer_Option); isOption {
+			picked[answer.Question] = &result.Option
+		}
+	}
 	for i, question := range req.Questions {
 		index := int32(i)
+		if known[index] {
+			continue
+		}
 		if parent := question.Parent; parent != nil {
 			option, asked := picked[parent.Question]
 			if !asked || (option == nil) != (parent.Option == nil) || option != nil && *option != *parent.Option {

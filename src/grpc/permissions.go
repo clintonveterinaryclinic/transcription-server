@@ -40,6 +40,10 @@ var requirements = []Requirement{
 	RequireAtLeastStaff(allOf(genchat.ChatService_ServiceDesc)),
 	RequireAtLeastStaff(allOf(genanalysis.AnalysisService_ServiceDesc)),
 	RequireAtLeastDoctor(
+		genanalysis.AnalysisService_CorrectAnswer_FullMethodName,
+		genanalysis.AnalysisService_AnalyzeAgain_FullMethodName,
+	),
+	RequireAtLeastDoctor(
 		gentree.TreeService_AddTree_FullMethodName,
 		gentree.TreeService_CopyTree_FullMethodName,
 		gentree.TreeService_EditTree_FullMethodName,

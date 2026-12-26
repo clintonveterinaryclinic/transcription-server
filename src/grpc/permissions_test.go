@@ -80,6 +80,8 @@ var wantPrivileges = map[string][]genuser.Privileges{
 
 	genanalysis.AnalysisService_StartAnalysis_FullMethodName: atLeast(genuser.Privileges_STAFF),
 	genanalysis.AnalysisService_RetryAnalysis_FullMethodName: atLeast(genuser.Privileges_STAFF),
+	genanalysis.AnalysisService_CorrectAnswer_FullMethodName: atLeast(genuser.Privileges_DOCTOR),
+	genanalysis.AnalysisService_AnalyzeAgain_FullMethodName:  atLeast(genuser.Privileges_DOCTOR),
 	genanalysis.AnalysisService_GetAnalyses_FullMethodName:   atLeast(genuser.Privileges_STAFF),
 	genanalysis.AnalysisService_WatchAnalysis_FullMethodName: atLeast(genuser.Privileges_STAFF),
 

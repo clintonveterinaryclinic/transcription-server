@@ -14,7 +14,6 @@ It records what is said in a room as text. The microphones are on [transcription
 - [Chats](#chats)
 - [Question trees](#question-trees)
 - [Analyses](#analyses)
-- [Planned](#planned)
 - [Sessions](#sessions)
 - [Streams](#streams)
 - [Errors](#errors)
@@ -109,6 +108,8 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `DeleteTree` | `DOCTOR` and up | Deletes your own question tree |
 | `AnalysisService` | `StartAnalysis` | `STAFF` and up | Starts answering the questions of a tree from a transcription |
 | | `RetryAnalysis` | `STAFF` and up | Starts an analysis again, after the AI gave up |
+| | `CorrectAnswer` | `DOCTOR` and up | Replaces an answer of the AI, see [Corrections](#corrections) |
+| | `AnalyzeAgain` | `DOCTOR` and up | Answers everything again, except for what was corrected |
 | | `GetAnalyses` | `STAFF` and up | The analyses of a transcription, without their questions |
 | | `WatchAnalysis` | `STAFF` and up | Streams an analysis, live |
 | `WebhookAdmin` | `WatchWebhooks` | `ADMIN` | Streams every webhook, and when it was last called |
@@ -346,21 +347,28 @@ Every analysis is a document in the `analyses` collection:
 | `tree_uuid`, `tree_name`, `questions` | A copy of the tree, so changing or deleting the tree doesn't change the analysis |
 | `created` | Unix timestamp in seconds |
 | `state` | `RUNNING`, `DONE`, or `FAILED` |
-| `turn` | How many times it was started. Answers are only saved if this is still the same. |
+| `turn` | How many times it was started or corrected. The AI's answers are only saved if this is still the same. |
 | `problem` | Why it doesn't go on. Empty if nothing is wrong. |
-| `answers` | By the number of the question in the tree, from top to bottom. Each one has the index of an `option`, or a `text`. With neither, it wasn't mentioned. `confidence` is how sure the AI is, from 0 to 1, and only for questions with options. |
+| `answers` | By the number of the question in the tree, from top to bottom. Each one has the index of an `option`, or a `text`. With neither, it wasn't mentioned. `confidence` is how sure the AI is, from 0 to 1, and only for questions with options. `corrected_by` is the username of who corrected it. Corrected answers have no `confidence`. |
 
 **Starting:** Only after the recording was stopped and all of its text is saved, the same as for [chats](#chats).
 
-**How it works:** Requests only change the database. `src/analyzer` watches the collection, and sends every analysis that is `RUNNING` to `transcription-ai`. That one asks as much as possible at once, and sends every answer as soon as it's there. They are saved right away.
+**How it works:** Requests only change the database. `src/analyzer` watches the collection, and sends every analysis that is `RUNNING` to `transcription-ai`. That one asks as much as possible at once, and sends every answer as soon as it's there. They are saved right away. It also gets the answers that are there already, so it doesn't ask those again.
 
 - **Follow-ups:** `WatchAnalysis` only sends questions that apply. A question that follows an option is added when that option is picked.
 - **Problems:** The same as for chats. It tries again every 3 seconds, and after 5 times it's `FAILED`. Anyone from staff up can start it again with `RetryAnalysis`.
 - **Waiting:** Transcribing goes first, so an analysis can take longer while rooms are recorded. After an hour it counts as a problem.
-- **Restarts:** Analyses that are `RUNNING` start again after the server restarts.
+- **Restarts:** Analyses that are `RUNNING` go on after the server restarts. Answers that were saved are kept.
 
-## Planned
-Sending the answers to the medical notes server. What it needs isn't decided yet.
+### Corrections
+Doctors and up can correct every answer with `CorrectAnswer`, in the analyses of everyone. Staff can only see them. The new answer is one of the options, a text of up to 2000 characters for an open question, or not mentioned.
+
+- **Which questions:** Only ones that apply, also if they have no answer yet. It works while the AI is still answering too, and after it failed.
+- **Answers below it are thrown out:** They followed an answer that was wrong. That goes for every level below it, and **also for answers that were corrected**. They don't come back when the answer is changed back.
+- **The same answer** throws out nothing. It's only marked as corrected.
+- **What happens next:** The AI answers the questions that apply now and have no answer. It gets the corrected answers, and never changes them. Other questions aren't asked again. If nothing is left to ask, it's `DONE` right away.
+- **Everything again:** `AnalyzeAgain` works when it's `DONE`. It keeps corrected answers and the ones above them, because whoever corrected an answer agreed with what it follows. All others are thrown out and asked again.
+- **At the same time:** Every correction is a new `turn`. So the AI can't save answers from before it, and when two people correct something at once, the second one is applied to the result of the first.
 
 ## Sessions
 Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
@@ -393,6 +401,11 @@ var requirements = []Requirement{
 	),
 	RequireAtLeastStaff(allOf(gentranscription.TranscriptionService_ServiceDesc)),
 	RequireAtLeastStaff(allOf(genchat.ChatService_ServiceDesc)),
+	RequireAtLeastStaff(allOf(genanalysis.AnalysisService_ServiceDesc)),
+	RequireAtLeastDoctor(
+		genanalysis.AnalysisService_CorrectAnswer_FullMethodName,
+		genanalysis.AnalysisService_AnalyzeAgain_FullMethodName,
+	),
 	RequireAtLeastDoctor(
 		gentree.TreeService_AddTree_FullMethodName,
 		gentree.TreeService_CopyTree_FullMethodName,
@@ -408,6 +421,7 @@ var requirements = []Requirement{
 - **`RequireAtLeastStaff`** also allows everyone higher, so doctors and admins too. There is one for `Guest`, `Staff`, `Doctor`, and `Admin`. Use these unless you have a reason not to.
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
 - `allOf` is every request of a service, including ones that are added later.
+- A request that is listed more than once needs all of them.
 
 Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
 
@@ -432,7 +446,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
 | `NOT_FOUND` | The user, session, room, transcription, chat, question tree, analysis, webhook, microphone, or microphone server doesn't exist. Also for a chat of someone else. |
-| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the question tree belongs to someone else, or the microphone server is offline. |
+| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the question tree belongs to someone else, the question of an analysis doesn't apply anymore, or the microphone server is offline. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
 ### Fields

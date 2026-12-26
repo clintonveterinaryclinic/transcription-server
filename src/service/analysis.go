@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
@@ -83,6 +84,116 @@ func SvcRetryAnalysis(ctx context.Context, db *mongo.Database, req *genanalysis.
 		return nil, problem
 	}
 	return repository.RestartAnalysis(ctx, db, analysisUUID)
+}
+
+// SvcCorrectAnswer saves the answer of a user instead of the one of the AI. The analyzer
+// notices it in the database if there are other questions to answer now.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - dbUser: The user who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *analysis.DBAnalysis: After the change. Nil if there was a problem.
+//   - *genutil.Problem: Safe to send to the client. Nil if there were no problems.
+func SvcCorrectAnswer(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, req *genanalysis.CorrectAnswerRequest) (*analysis.DBAnalysis, *genutil.Problem) {
+	analysisUUID, problem := parseUUID(genutil.Field_ANALYSIS_UUID, req.GetAnalysisUuid())
+	if problem != nil {
+		return nil, problem
+	}
+	question := int(req.GetQuestion())
+	changed, problem := repository.ChangeAnalysis(ctx, db, analysisUUID, func(current *analysis.DBAnalysis) (analysis.Change, *genutil.Problem) {
+		questions := analysis.Flatten(current.Questions)
+		if question < 0 || question >= len(questions) {
+			return analysis.Change{}, makeInvalidFieldProblem(genutil.Field_QUESTION, "There is no such question")
+		}
+		if !current.Applying(questions)[question] {
+			// Someone else may have just corrected the one it follows
+			return analysis.Change{}, &genutil.Problem{
+				ProblemType: genutil.ProblemType_UNAVAILABLE, Message: "This question doesn't apply anymore", Field: new(genutil.Field_QUESTION),
+			}
+		}
+		answer, problem := makeCorrection(questions[question], req)
+		if problem != nil {
+			return analysis.Change{}, problem
+		}
+		answer.CorrectedBy = &dbUser.Username
+		return current.Correct(question, answer), nil
+	})
+	if problem != nil {
+		return nil, problem
+	}
+	log.Info("User %s corrected an answer of analysis %s", dbUser.Username, analysisUUID)
+	return changed, nil
+}
+
+// makeCorrection makes the answer from a request, and checks that it fits the question
+func makeCorrection(question analysis.Question, req *genanalysis.CorrectAnswerRequest) (analysis.Answer, *genutil.Problem) {
+	invalid := func(message string) (analysis.Answer, *genutil.Problem) {
+		return analysis.Answer{}, makeInvalidFieldProblem(genutil.Field_ANSWER, message)
+	}
+	switch result := req.GetResult().(type) {
+	case *genanalysis.CorrectAnswerRequest_Option:
+		if len(question.Options) == 0 {
+			return invalid("This question doesn't have options")
+		}
+		if result.Option < 0 || int(result.Option) >= len(question.Options) {
+			return invalid("There is no such option")
+		}
+		return analysis.Answer{Option: &result.Option}, nil
+	case *genanalysis.CorrectAnswerRequest_Text:
+		if len(question.Options) > 0 {
+			return invalid("Pick one of the options")
+		}
+		text := strings.TrimSpace(result.Text)
+		if problem := util.GetNormalFieldStrRangeProblem(genutil.Field_TEXT, text, analysis.MaxAnswerLen, 1, true); problem != nil {
+			return analysis.Answer{}, problem
+		}
+		return analysis.Answer{Text: &text}, nil
+	case *genanalysis.CorrectAnswerRequest_NotMentioned:
+		if result.NotMentioned {
+			return analysis.Answer{}, nil
+		}
+	}
+	return invalid("Required")
+}
+
+// SvcAnalyzeAgain answers everything again after an analysis is done, except for what was
+// corrected. It can be anyone's.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - dbUser: The user who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *analysis.DBAnalysis: After the change. Nil if there was a problem.
+//   - *genutil.Problem: Safe to send to the client. Nil if there were no problems.
+func SvcAnalyzeAgain(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, req *genanalysis.AnalyzeAgainRequest) (*analysis.DBAnalysis, *genutil.Problem) {
+	analysisUUID, problem := parseUUID(genutil.Field_ANALYSIS_UUID, req.GetAnalysisUuid())
+	if problem != nil {
+		return nil, problem
+	}
+	changed, problem := repository.ChangeAnalysis(ctx, db, analysisUUID, func(current *analysis.DBAnalysis) (analysis.Change, *genutil.Problem) {
+		if current.State != genanalysis.AnalysisState_DONE {
+			return analysis.Change{}, &genutil.Problem{
+				ProblemType: genutil.ProblemType_UNAVAILABLE, Message: "This analysis isn't done", Field: new(genutil.Field_ANALYSIS_UUID),
+			}
+		}
+		return current.AskAgain(), nil
+	})
+	if problem != nil {
+		return nil, problem
+	}
+	log.Info("User %s started analysis %s again", dbUser.Username, analysisUUID)
+	return changed, nil
 }
 
 // SvcGetAnalyses gets the analyses of a transcription, without their questions.

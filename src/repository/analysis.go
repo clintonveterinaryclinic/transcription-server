@@ -112,14 +112,74 @@ func RestartAnalysis(ctx context.Context, db *mongo.Database, analysisUUID uuid.
 	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, makeServerProblem("Unable to start the analysis again", err)
 	}
-	current, problem := FindAnalysis(ctx, db, analysisUUID)
-	if problem != nil {
+	if _, problem := findExistingAnalysis(ctx, db, analysisUUID); problem != nil {
 		return nil, problem
 	}
-	if current == nil {
-		return nil, &genutil.Problem{ProblemType: genutil.ProblemType_NOT_FOUND, Message: "Analysis not found", Field: new(genutil.Field_ANALYSIS_UUID)}
-	}
 	return nil, &genutil.Problem{ProblemType: genutil.ProblemType_UNAVAILABLE, Message: "This analysis didn't fail", Field: new(genutil.Field_ANALYSIS_UUID)}
+}
+
+// findExistingAnalysis is FindAnalysis, with a problem if it doesn't exist
+func findExistingAnalysis(ctx context.Context, db *mongo.Database, analysisUUID uuid.UUID) (*analysis.DBAnalysis, *genutil.Problem) {
+	found, problem := FindAnalysis(ctx, db, analysisUUID)
+	if problem == nil && found == nil {
+		problem = &genutil.Problem{ProblemType: genutil.ProblemType_NOT_FOUND, Message: "Analysis not found", Field: new(genutil.Field_ANALYSIS_UUID)}
+	}
+	return found, problem
+}
+
+// ChangeAnalysis changes the answers of an analysis. If the AI is still answering, it has to
+// start again with the new answers, and can't save the ones it was working on. After this
+// it's RUNNING if there is a question left to answer, and DONE otherwise.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - analysisUUID:
+//   - decide: Makes the change from the analysis as it is now. Called again if someone else changed it in the meantime. A problem stops it.
+//
+// # Returns
+//
+//   - *analysis.DBAnalysis: After the change. Nil if there was a problem.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func ChangeAnalysis(ctx context.Context, db *mongo.Database, analysisUUID uuid.UUID, decide func(*analysis.DBAnalysis) (analysis.Change, *genutil.Problem)) (*analysis.DBAnalysis, *genutil.Problem) {
+	for {
+		current, problem := findExistingAnalysis(ctx, db, analysisUUID)
+		if problem != nil {
+			return nil, problem
+		}
+		change, problem := decide(current)
+		if problem != nil {
+			return nil, problem
+		}
+
+		// Only these answers, so the ones that the AI saves right now aren't lost
+		set, unset := bson.M{"problem": nil}, bson.M{}
+		for _, question := range change.Remove {
+			unset["answers."+analysis.AnswerKey(question)] = ""
+			delete(current.Answers, analysis.AnswerKey(question))
+		}
+		for question, answer := range change.Set {
+			set["answers."+analysis.AnswerKey(question)] = answer
+			current.Answers[analysis.AnswerKey(question)] = answer
+		}
+		set["state"] = genanalysis.AnalysisState_RUNNING
+		if current.IsComplete() {
+			set["state"] = genanalysis.AnalysisState_DONE
+		}
+
+		var changed analysis.DBAnalysis
+		err := db.Collection(analysis.Collection).FindOneAndUpdate(ctx,
+			bson.M{"_id": analysisUUID, "turn": current.Turn},
+			bson.M{"$set": set, "$unset": unset, "$inc": bson.M{"turn": 1}},
+			options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&changed)
+		if err == nil {
+			return &changed, nil
+		}
+		if !errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, makeServerProblem("Unable to change the analysis", err)
+		}
+	}
 }
 
 // AddAnswers saves answers of an analysis. Does nothing if it isn't running anymore.
@@ -189,7 +249,7 @@ func updateRunning(ctx context.Context, db *mongo.Database, id jobs.ID, set bson
 }
 
 // WatchRunningAnalyses gets every analysis that isn't done, and then all of them again every
-// time that one is started, or its state changes. Use it with range, the same as WatchUser.
+// time that one is started or corrected, or its state changes. Use it with range, the same as WatchUser.
 //
 // # Parameters
 //

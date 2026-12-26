@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/microphoneclient"
@@ -24,12 +27,13 @@ import (
 //   - url: URL of transcription-ai
 //   - said: In order
 //   - questions: See analysis.Flatten
+//   - known: Answers that are there already, by the index of their question. Those questions aren't asked.
 //   - receive: Gets new answers, by the index of their question. An error stops it.
 //
 // # Returns
 //
 //   - error: A status that is safe to send to clients. Nil if there are no more answers.
-func Analyze(ctx context.Context, url string, said []transcription.Chunk, questions []analysis.Question, receive func(map[int]analysis.Answer) error) error {
+func Analyze(ctx context.Context, url string, said []transcription.Chunk, questions []analysis.Question, known map[int]analysis.Answer, receive func(map[int]analysis.Answer) error) error {
 	const what = "analysis"
 	conn, err := microphoneclient.Dial(url)
 	if err != nil {
@@ -47,6 +51,16 @@ func Analyze(ctx context.Context, url string, said []transcription.Chunk, questi
 			converted.Parent = &genbackend.Parent{Question: int32(*question.Parent), Option: question.ParentOption}
 		}
 		req.Questions = append(req.Questions, converted)
+	}
+	for _, index := range slices.Sorted(maps.Keys(known)) {
+		converted := &genbackend.Answer{Question: int32(index)}
+		if answer := known[index]; answer.Option != nil {
+			converted.Result = &genbackend.Answer_Option{Option: *answer.Option}
+		} else if answer.Text != nil && strings.TrimSpace(*answer.Text) != "" {
+			// A blank text would be refused
+			converted.Result = &genbackend.Answer_Text{Text: *answer.Text}
+		}
+		req.Known = append(req.Known, converted)
 	}
 	// Stops it on the other side too if we leave early
 	ctx, cancel := context.WithCancel(ctx)
@@ -77,7 +91,10 @@ func Analyze(ctx context.Context, url string, said []transcription.Chunk, questi
 				log.Error("transcription-ai at %s answered a question that doesn't exist", url)
 				return status.Error(codes.Unavailable, "The AI is offline or has a problem.")
 			}
-			answers[index] = converted
+			// It could have been corrected, so never replace it
+			if _, isKnown := known[index]; !isKnown {
+				answers[index] = converted
+			}
 		}
 		if len(answers) == 0 {
 			continue

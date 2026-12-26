@@ -25,9 +25,15 @@ type Answer struct {
 	// To an open question
 	Text *string `bson:"text"`
 
-	// How sure the AI is, from 0 to 1. Nil for an open question.
+	// How sure the AI is, from 0 to 1. Nil for an open question, and if it was corrected.
 	Confidence *float32 `bson:"confidence"`
+
+	// Username of who corrected it. The AI never changes it then. Nil if it's from the AI.
+	CorrectedBy *string `bson:"corrected_by"`
 }
+
+// MaxAnswerLen is the longest answer that someone can write, in characters
+const MaxAnswerLen = 2000
 
 // DBAnalysis is how analyses are represented in the database. All fields are immutable
 // unless marked otherwise.
@@ -53,8 +59,8 @@ type DBAnalysis struct {
 	// Mutable
 	State genanalysis.AnalysisState `bson:"state"`
 
-	// How many times it was started. Answers are only saved if this is still the same.
-	// Mutable
+	// How many times it was started or corrected. The AI's answers are only saved if this is
+	// still the same. Mutable
 	Turn int64 `bson:"turn"`
 
 	// Why it doesn't go on. Safe to send to clients. Nil if nothing is wrong. Mutable
@@ -106,8 +112,109 @@ func Flatten(questions []tree.Question) []Question {
 // AnswerKey is where the answer to a question is in Answers
 func AnswerKey(question int) string { return strconv.Itoa(question) }
 
-// ToProto converts it to what we send to clients. Only has the questions that apply. That's
-// only known when there is an answer to the one they follow.
+// Applying is which questions apply. That's only known when there is an answer to the one
+// they follow.
+//
+// # Parameters
+//
+//   - questions: From Flatten
+//
+// # Returns
+//
+//   - []bool: By the index of the question
+func (a *DBAnalysis) Applying(questions []Question) []bool {
+	applies := make([]bool, len(questions))
+	for i, question := range questions {
+		if question.Parent != nil {
+			parent, answered := a.Answers[AnswerKey(*question.Parent)]
+			if !applies[*question.Parent] || !answered || !isSame(parent.Option, question.ParentOption) {
+				continue
+			}
+		}
+		applies[i] = true
+	}
+	return applies
+}
+
+// Known is every answer to a question that applies, by the index of the question. The AI
+// doesn't have to answer those again.
+func (a *DBAnalysis) Known() map[int]Answer {
+	known := map[int]Answer{}
+	for i, applies := range a.Applying(Flatten(a.Questions)) {
+		if answer, answered := a.Answers[AnswerKey(i)]; applies && answered {
+			known[i] = answer
+		}
+	}
+	return known
+}
+
+// IsComplete is if every question that applies has an answer
+func (a *DBAnalysis) IsComplete() bool {
+	for i, applies := range a.Applying(Flatten(a.Questions)) {
+		if _, answered := a.Answers[AnswerKey(i)]; applies && !answered {
+			return false
+		}
+	}
+	return true
+}
+
+// Change is what happens to the answers of an analysis, by the index of the question
+type Change struct {
+	Set    map[int]Answer
+	Remove []int
+}
+
+// Correct makes the change for a correction. If it's another answer than before, then
+// everything below the question is removed, also what was corrected, because it followed an
+// answer that was wrong.
+//
+// # Parameters
+//
+//   - question: Index of a question that applies
+//   - answer: Valid for that question
+//
+// # Returns
+//
+//   - Change:
+func (a *DBAnalysis) Correct(question int, answer Answer) Change {
+	change := Change{Set: map[int]Answer{question: answer}}
+	before, answered := a.Answers[AnswerKey(question)]
+	if answered && isSame(before.Option, answer.Option) && isSame(before.Text, answer.Text) {
+		return change
+	}
+	// Also the ones without an answer, the AI could be saving one right now
+	below := map[int]bool{question: true}
+	for i, current := range Flatten(a.Questions) {
+		if current.Parent != nil && below[*current.Parent] {
+			below[i] = true
+			change.Remove = append(change.Remove, i)
+		}
+	}
+	return change
+}
+
+// AskAgain makes the change to answer everything again, except for what was corrected.
+// Whoever corrected an answer agreed with the ones it follows, so those stay too.
+func (a *DBAnalysis) AskAgain() Change {
+	questions, known, keep := Flatten(a.Questions), a.Known(), map[int]bool{}
+	for i, answer := range known {
+		if answer.CorrectedBy == nil {
+			continue
+		}
+		for current := &i; current != nil; current = questions[*current].Parent {
+			keep[*current] = true
+		}
+	}
+	change := Change{}
+	for i := range questions {
+		if _, answered := a.Answers[AnswerKey(i)]; answered && !keep[i] {
+			change.Remove = append(change.Remove, i)
+		}
+	}
+	return change
+}
+
+// ToProto converts it to what we send to clients. Only has the questions that apply.
 func (a *DBAnalysis) ToProto() *genanalysis.Analysis {
 	converted := &genanalysis.Analysis{
 		Uuid:              a.UUID.String(),
@@ -120,18 +227,14 @@ func (a *DBAnalysis) ToProto() *genanalysis.Analysis {
 		Problem:           a.Problem,
 	}
 	questions := Flatten(a.Questions)
-	applies := make([]bool, len(questions))
+	applies := a.Applying(questions)
 	for i, question := range questions {
-		if question.Parent != nil {
-			parent, answered := a.Answers[AnswerKey(*question.Parent)]
-			if !applies[*question.Parent] || !answered || !isSame(parent.Option, question.ParentOption) {
-				continue
-			}
+		if !applies[i] {
+			continue
 		}
-		applies[i] = true
-		current := &genanalysis.AnsweredQuestion{Text: question.Text, Depth: int32(question.Depth), Options: question.Options}
+		current := &genanalysis.AnsweredQuestion{Text: question.Text, Depth: int32(question.Depth), Options: question.Options, Index: int32(i)}
 		if answer, answered := a.Answers[AnswerKey(i)]; answered {
-			current.Answer = &genanalysis.Answer{Confidence: answer.Confidence}
+			current.Answer = &genanalysis.Answer{Confidence: answer.Confidence, CorrectedBy: answer.CorrectedBy}
 			if answer.Option != nil && int(*answer.Option) < len(question.Options) {
 				current.Answer.Result = &genanalysis.Answer_Option{Option: question.Options[*answer.Option]}
 			} else if answer.Text != nil {
@@ -143,7 +246,7 @@ func (a *DBAnalysis) ToProto() *genanalysis.Analysis {
 	return converted
 }
 
-func isSame(a, b *int32) bool {
+func isSame[T comparable](a, b *T) bool {
 	if a == nil || b == nil {
 		return a == b
 	}

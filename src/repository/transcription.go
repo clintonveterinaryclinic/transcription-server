@@ -310,7 +310,7 @@ func WatchActiveTranscriptions(ctx context.Context, db *mongo.Database) iter.Seq
 }
 
 // watchStates gets something, and then again every time that a document is added, deleted,
-// or its state changes.
+// or its state or turn changes.
 //
 // # Parameters
 //
@@ -329,6 +329,8 @@ func watchStates[T any](ctx context.Context, db *mongo.Database, collection, mes
 		stream, err := db.Collection(collection).Watch(ctx, mongo.Pipeline{{{Key: "$match", Value: bson.M{"$or": bson.A{
 			bson.M{"operationType": bson.M{"$ne": "update"}},
 			bson.M{"updateDescription.updatedFields.state": bson.M{"$exists": true}},
+			// Something that is running can start again without another state
+			bson.M{"updateDescription.updatedFields.turn": bson.M{"$exists": true}},
 		}}}}})
 		if err != nil {
 			if ctx.Err() == nil {

@@ -13,7 +13,7 @@ import (
 )
 
 // Server implements the AnalysisService service. An interceptor makes sure that only staff
-// and higher can use it.
+// and higher can use it, and that only doctors and higher can change answers.
 type Server struct {
 	genanalysis.UnimplementedAnalysisServiceServer
 	Tools *grpcimpl.Tools
@@ -61,6 +61,50 @@ func (s *Server) RetryAnalysis(ctx context.Context, req *genanalysis.RetryAnalys
 		return &genanalysis.RetryAnalysisResponse{Result: &genanalysis.RetryAnalysisResponse_Problems{Problems: util.ProblemToProblemList(problem)}}, nil
 	}
 	return &genanalysis.RetryAnalysisResponse{Result: &genanalysis.RetryAnalysisResponse_Analysis{Analysis: started.ToProto()}}, nil
+}
+
+// CorrectAnswer saves the answer of a user instead of the one of the AI
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genanalysis.CorrectAnswerResponse:
+//   - error:
+func (s *Server) CorrectAnswer(ctx context.Context, req *genanalysis.CorrectAnswerRequest) (*genanalysis.CorrectAnswerResponse, error) {
+	log.Debug("Received CorrectAnswer request")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	changed, problem := service.SvcCorrectAnswer(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req)
+	if problem != nil {
+		return &genanalysis.CorrectAnswerResponse{Result: &genanalysis.CorrectAnswerResponse_Problems{Problems: util.ProblemToProblemList(problem)}}, nil
+	}
+	return &genanalysis.CorrectAnswerResponse{Result: &genanalysis.CorrectAnswerResponse_Analysis{Analysis: changed.ToProto()}}, nil
+}
+
+// AnalyzeAgain answers everything again, except for what was corrected
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genanalysis.AnalyzeAgainResponse:
+//   - error:
+func (s *Server) AnalyzeAgain(ctx context.Context, req *genanalysis.AnalyzeAgainRequest) (*genanalysis.AnalyzeAgainResponse, error) {
+	log.Debug("Received AnalyzeAgain request")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	started, problem := service.SvcAnalyzeAgain(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req)
+	if problem != nil {
+		return &genanalysis.AnalyzeAgainResponse{Result: &genanalysis.AnalyzeAgainResponse_Problems{Problems: util.ProblemToProblemList(problem)}}, nil
+	}
+	return &genanalysis.AnalyzeAgainResponse{Result: &genanalysis.AnalyzeAgainResponse_Analysis{Analysis: started.ToProto()}}, nil
 }
 
 // GetAnalyses gets the analyses of a transcription

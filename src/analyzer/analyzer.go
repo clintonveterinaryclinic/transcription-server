@@ -42,7 +42,7 @@ func Run(ctx context.Context, db *mongo.Database, aiURL string) {
 	}.Run(ctx)
 }
 
-// analyze asks everything once, and saves the answers as they come in
+// analyze asks everything that has no answer yet once, and saves the answers as they come in
 func analyze(ctx context.Context, db *mongo.Database, aiURL string, id jobs.ID) error {
 	current, problem := repository.FindAnalysis(ctx, db, id.UUID)
 	if problem != nil {
@@ -58,7 +58,7 @@ func analyze(ctx context.Context, db *mongo.Database, aiURL string, id jobs.ID) 
 
 	aiCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err := aiclient.Analyze(aiCtx, aiURL, transcription.InOrder(said), analysis.Flatten(current.Questions), func(answers map[int]analysis.Answer) error {
+	err := aiclient.Analyze(aiCtx, aiURL, transcription.InOrder(said), analysis.Flatten(current.Questions), current.Known(), func(answers map[int]analysis.Answer) error {
 		return jobs.Save(aiCtx, func() *genutil.Problem { return repository.AddAnswers(aiCtx, db, id, answers) })
 	})
 	if err != nil {
