@@ -602,5 +602,7 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - One user can use up all the open streams. There is no limit per user.
 - The user code can't be changed after registering, except in the database.
 - Transcriptions, chats, and analyses can't be deleted, except in the database.
+- If the server stops while it's waiting for the last text of a recording, that text is lost.
+- Webhooks only remember their last call, and there is no limit on how often they can be called.
 - Admins can read every chat, and users aren't told when they do.
 - A chat always sends everything to the LLM. If the transcription is too long for the model, there can't be a chat about it.
