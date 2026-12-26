@@ -18,6 +18,7 @@ import (
 	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	gentree "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/tree/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
+	genwebhook "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/webhook/v1"
 )
 
 // BackendPackages is what the names of the services on our other servers, like the
@@ -29,6 +30,7 @@ const BackendPackages = "cvc.transcription.backend."
 var requirements = []Requirement{
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(allOf(genwebhook.WebhookAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(
 		genroom.RoomService_AddRoom_FullMethodName,
 		genroom.RoomService_EditRoom_FullMethodName,

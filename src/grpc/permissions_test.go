@@ -24,6 +24,7 @@ import (
 	gentree "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/tree/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
+	genwebhook "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/webhook/v1"
 )
 
 // atLeast is these privileges and the ones that are higher
@@ -58,6 +59,11 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genroom.RoomService_AddRoom_FullMethodName:    atLeast(genuser.Privileges_ADMIN),
 	genroom.RoomService_EditRoom_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
 	genroom.RoomService_DeleteRoom_FullMethodName: atLeast(genuser.Privileges_ADMIN),
+
+	genwebhook.WebhookAdmin_WatchWebhooks_FullMethodName: atLeast(genuser.Privileges_ADMIN),
+	genwebhook.WebhookAdmin_AddWebhook_FullMethodName:    atLeast(genuser.Privileges_ADMIN),
+	genwebhook.WebhookAdmin_EditWebhook_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
+	genwebhook.WebhookAdmin_DeleteWebhook_FullMethodName: atLeast(genuser.Privileges_ADMIN),
 
 	gentranscription.TranscriptionService_StartRecording_FullMethodName:     atLeast(genuser.Privileges_STAFF),
 	gentranscription.TranscriptionService_PauseRecording_FullMethodName:     atLeast(genuser.Privileges_STAFF),

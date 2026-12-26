@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"sync"
 	"time"
 
@@ -15,6 +16,14 @@ import (
 type ServerConfig struct {
 	ServerIP   *string `env:"SERVER_GRPC_IP"`
 	ServerPort int     `env:"SERVER_GRPC_PORT,required"`
+
+	// The HTTP server, for webhooks
+	HTTPIP   *string `env:"SERVER_HTTP_IP"`
+	HTTPPort int     `env:"SERVER_HTTP_PORT,required"`
+
+	// Where other programs reach the HTTP server, like https://transcription.example.com.
+	// The URLs of webhooks start with this.
+	WebhookURL string `env:"WEBHOOK_URL,required"`
 
 	// Where transcription-ai is, like http://10.0.0.6:50051
 	AIURL string `env:"AI_URL,required"`
@@ -188,6 +197,10 @@ func (c *ServerConfig) getProblems() []string {
 	const unlimited = math.MaxInt64
 
 	check("SERVER_GRPC_PORT", int64(c.ServerPort), 1, math.MaxUint16)
+	check("SERVER_HTTP_PORT", int64(c.HTTPPort), 1, math.MaxUint16)
+	if parsed, err := url.Parse(c.WebhookURL); err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		problems = append(problems, "WEBHOOK_URL must be a URL that starts with http:// or https://")
+	}
 	check("SERVER_PASSWORD_COST", int64(c.PasswordHashCost), int64(bcrypt.MinCost), int64(bcrypt.MaxCost))
 	check("MONGO_PING_TIMEOUT_SECONDS", int64(c.MongoPingTimeoutSeconds), 1, maxSeconds)
 

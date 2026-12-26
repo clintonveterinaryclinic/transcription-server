@@ -162,3 +162,34 @@ func TestSend(t *testing.T) {
 		t.Errorf("it ends at %d", want)
 	}
 }
+
+// TestWaitUntilDone checks that slow text is waited for, and that it only gives up if
+// nothing comes at all
+//
+// # Parameters
+//
+//   - t:
+func TestWaitUntilDone(t *testing.T) {
+	before := stuckTimeout
+	stuckTimeout = 200 * time.Millisecond
+	defer func() { stuckTimeout = before }()
+
+	// Takes much longer than the timeout
+	done, received := make(chan struct{}), make(chan struct{})
+	go func() {
+		for range 10 {
+			time.Sleep(50 * time.Millisecond)
+			received <- struct{}{}
+		}
+		close(done)
+	}()
+	New(nil, "").waitUntilDone(uuid.New(), done, received, func() { t.Error("it didn't wait for slow text") })
+
+	stopped := make(chan struct{})
+	New(nil, "").waitUntilDone(uuid.New(), stopped, nil, func() { close(stopped) })
+	select {
+	case <-stopped:
+	default:
+		t.Error("it didn't stop")
+	}
+}

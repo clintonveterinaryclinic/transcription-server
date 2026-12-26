@@ -8,6 +8,7 @@ import (
 	genchat "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/chat/v1"
 	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
+	genwebhook "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/webhook/v1"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -19,6 +20,8 @@ var (
 	actorType          = reflect.TypeOf(genchat.Actor(0))
 	chatStateType      = reflect.TypeOf(genchat.ChatState(0))
 	analysisStateType  = reflect.TypeOf(genanalysis.AnalysisState(0))
+	webhookStateType   = reflect.TypeOf(genwebhook.WebhookState(0))
+	webhookVerbType    = reflect.TypeOf(genwebhook.WebhookVerb(0))
 	uuidType           = reflect.TypeOf(uuid.UUID{})
 )
 
@@ -42,6 +45,8 @@ func NewRegistry() *bson.Registry {
 	registerEnum(reg, actorType, genchat.Actor_name, genchat.Actor_value)
 	registerEnum(reg, chatStateType, genchat.ChatState_name, genchat.ChatState_value)
 	registerEnum(reg, analysisStateType, genanalysis.AnalysisState_name, genanalysis.AnalysisState_value)
+	registerEnum(reg, webhookStateType, genwebhook.WebhookState_name, genwebhook.WebhookState_value)
+	registerEnum(reg, webhookVerbType, genwebhook.WebhookVerb_name, genwebhook.WebhookVerb_value)
 	reg.RegisterTypeEncoder(uuidType, bson.ValueEncoderFunc(encodeUUID))
 	reg.RegisterTypeDecoder(uuidType, bson.ValueDecoderFunc(decodeUUID))
 

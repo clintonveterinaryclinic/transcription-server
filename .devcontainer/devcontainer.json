@@ -7,7 +7,8 @@
         "--name=transcription-server"
     ],
     "appPort": [
-        "8081:50051"
+        "8081:50051",
+        "8084:8080"
     ],
     "containerEnv": {
         "GO_MODULE": "github.com/clintonveterinaryclinic/transcription-server"

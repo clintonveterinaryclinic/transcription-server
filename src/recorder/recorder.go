@@ -34,8 +34,10 @@ const maxWaitingChunks = 500
 // work. Shorter in the tests.
 var retryPeriod = 3 * time.Second
 
-// How long the last text can take, after a recording is paused or stopped
-var finishTimeout = 30 * time.Second
+// How long transcription-ai can take to send anything, after a recording is paused or
+// stopped. We always wait for the last text, however long that takes, so this is only for
+// when it's stuck. Shorter in the tests.
+var stuckTimeout = 5 * time.Minute
 
 // Recorder keeps the recordings running that are in the database
 type Recorder struct {
@@ -79,7 +81,7 @@ func (r *Recorder) Draft(transcriptionUUID uuid.UUID) (*gentranscription.Transcr
 }
 
 // IsFinished is if all of the text of a stopped transcription is saved. The last text can
-// come up to finishTimeout after it's stopped.
+// take a while after it's stopped.
 //
 // # Parameters
 //
@@ -213,10 +215,15 @@ func (r *Recorder) record(ctx context.Context, current transcription.DBTranscrip
 	}
 
 	audio := make(chan *genmicrophone.AudioChunk, maxWaitingChunks)
+	received := make(chan struct{}, 1)
 	var transcribing sync.WaitGroup
 	transcribing.Go(func() {
 		err := aiclient.Transcribe(aiCtx, r.aiURL, audio, works, func(response *genbackend.TranscribeStreamResponse) {
 			r.save(aiCtx, current.UUID, response)
+			select {
+			case received <- struct{}{}:
+			default:
+			}
 		})
 		// There is no use for the audio anymore. Does nothing if the microphone stopped first.
 		stopMicrophone(err)
@@ -244,14 +251,35 @@ func (r *Recorder) record(ctx context.Context, current transcription.DBTranscrip
 	}
 
 	close(audio)
-	timeout := time.AfterFunc(finishTimeout, func() {
-		log.Warn("The last text of transcription %s took too long, so it's lost", current.UUID)
-		stopAI()
-	})
-	defer timeout.Stop()
-	transcribing.Wait()
+	done := make(chan struct{})
+	go func() { transcribing.Wait(); close(done) }()
+	r.waitUntilDone(current.UUID, done, received, stopAI)
 	r.drafts.Set(current.UUID, nil)
 	return err
+}
+
+// waitUntilDone waits for the last text of a recording. Only gives up on it if nothing
+// was received for the stuckTimeout.
+//
+// # Parameters
+//
+//   - transcriptionUUID: For the log
+//   - done: Closed when all of the text is there, or when it was stopped
+//   - received: Gets something every time that transcription-ai sent something
+//   - stop: Makes it stop, so done is closed
+func (r *Recorder) waitUntilDone(transcriptionUUID uuid.UUID, done, received <-chan struct{}, stop func()) {
+	for {
+		select {
+		case <-done:
+			return
+		case <-received:
+		case <-time.After(stuckTimeout):
+			log.Error("transcription-ai is stuck, so the last text of transcription %s is lost", transcriptionUUID)
+			stop()
+			<-done
+			return
+		}
+	}
 }
 
 // send adds audio to the ones that are waiting. If there are too many, the oldest is

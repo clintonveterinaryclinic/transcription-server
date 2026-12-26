@@ -10,6 +10,7 @@ It records what is said in a room as text. The microphones are on [transcription
 - [Rooms](#rooms)
 - [Microphone servers](#microphone-servers)
 - [Recording](#recording)
+- [Webhooks](#webhooks)
 - [Chats](#chats)
 - [Question trees](#question-trees)
 - [Analyses](#analyses)
@@ -45,6 +46,7 @@ Servers that start at the same time make the admin together, as long as they hav
 | `main.go` | Connects everything and starts the server |
 | `src/config` | Loads the environment variables |
 | `src/grpc` | One package per gRPC service, and the interceptors |
+| `src/httpserver` | The HTTP server, for [webhooks](#webhooks) |
 | `src/service` | What each request does: validation, permissions, and making the response |
 | `src/repository` | Every database query |
 | `src/model` | What is stored in the database, and how types like enums are stored |
@@ -109,6 +111,10 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `RetryAnalysis` | `STAFF` and up | Starts an analysis again, after the AI gave up |
 | | `GetAnalyses` | `STAFF` and up | The analyses of a transcription, without their questions |
 | | `WatchAnalysis` | `STAFF` and up | Streams an analysis, live |
+| `WebhookAdmin` | `WatchWebhooks` | `ADMIN` | Streams every webhook, and when it was last called |
+| | `AddWebhook` | `ADMIN` | Adds a webhook, which works right away |
+| | `EditWebhook` | `ADMIN` | Changes the room or action of a webhook, or disables it |
+| | `DeleteWebhook` | `ADMIN` | Deletes a webhook from the database |
 | `MicrophoneAdmin` | `WatchMicrophoneServers` | `ADMIN` | Streams every microphone server, with its microphones and if it's online |
 | | `AddMicrophoneServer` | `ADMIN` | Adds a microphone server |
 | | `EditMicrophoneServer` | `ADMIN` | Changes the name or URL of a microphone server |
@@ -116,7 +122,9 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `UpdateMicrophoneSettings` | `ADMIN` | Changes the gain, high pass, or low pass of a microphone |
 | | `StreamAudio` | `ADMIN` | Streams the audio of a microphone, to listen to it |
 
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
+
+Calling a webhook isn't in this table, because that's normal HTTP. See [Webhooks](#webhooks).
 
 Update and edit requests only change the fields that are sent. Sending a blank alias, LLM context, or description of a tree, or an empty microphone for a room, removes it.
 
@@ -151,7 +159,7 @@ Every room has a unique name, and can have one microphone. Staff, doctors, and a
 
 **Microphone:** Can only be in one room, and has to be plugged in when it's chosen. It stays the microphone of that room when it's unplugged later. A room saves the UUID of the microphone and of its server, because two servers can have a microphone with the same UUID.
 
-**Deleting:** Permanent, unlike users. Not possible while the room is being recorded. A transcription copies the name of its room when it starts, so old ones still show where they were made.
+**Deleting:** Permanent, unlike users. Not possible while the room is being recorded. A transcription copies the name of its room when it starts, so old ones still show where they were made. [Webhooks](#webhooks) of the room stay, but don't work until an admin picks another room.
 
 ## Microphone servers
 Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client, and uses the requests in `local-dev/proto/cvc/transcription/backend/microphone`. Admins add them, and this server stays connected to each one and saves which microphones they have.
@@ -197,7 +205,7 @@ Transcriptions have their own collection:
 | `_id` | UUID, generated when it's started |
 | `room_name` | Human readable name of the room, copied when it's started |
 | `room_uuid`, `microphone` | The room, which may be deleted by now, and the microphone it had |
-| `started_by` | UUID, username, and full name of the user who started it. The username is unique and never changes, the name is what it was then. |
+| `started_by` | UUID, username, and full name of the user who started it. The username is unique and never changes, the name is what it was then. For a [webhook](#webhooks), only the name is set. |
 | `started`, `stopped` | Unix timestamps in seconds |
 | `state` | `RECORDING`, `PAUSED`, or `STOPPED` |
 | `length_ms`, `resumed_ms` | How long it was recording before it was last resumed, and when that was. Pauses don't count. |
@@ -207,13 +215,48 @@ Transcriptions have their own collection:
 **How it works:** Requests only change the database. `Recorder` in `src/recorder` watches the collection, and streams the audio of every room that should be recording from its microphone server to `transcription-ai`. The text that comes back is added to `chunks`. So recording goes on when the app is closed, and after this server restarts.
 
 - **Drafts:** What is being said right now is only kept in memory, and sent to everyone who watches. It becomes a chunk when the sentence is done.
-- **Pausing and stopping:** The microphone is closed right away. What was already said is still transcribed, which can take a few seconds. After 30 seconds it gives up on the rest.
+- **Pausing and stopping:** The microphone is closed right away. What was already said is still transcribed, which can take a few seconds. The server always waits for that, however long it takes. It only gives up if `transcription-ai` is stuck and sends nothing for 5 minutes.
 - **Problems:** If the microphone or `transcription-ai` doesn't work, it tries again every 3 seconds, and `problem` says why. What is said in the meantime is lost, but the times of the text after it are right.
 - **Order:** Chunks are saved in the order they were transcribed. Around a pause that can be different from when they were said, so sort them by `time_diff_ms`.
 - **Limit:** At most `MAX_RECORDINGS` rooms at once, also counting the ones that are paused. If two rooms start at exactly the same time, there can be one more.
 - **One server:** Only run one of this server on a database. A second one would record everything twice, and drafts are only on the server that made them.
 
 `transcription-ai` has no login and nothing is encrypted by itself, so only this server should be able to connect to it. `AI_URL` can be `https`, the same as the [microphone servers](#microphone-servers).
+
+## Webhooks
+Other programs can start, pause, or stop recording in a room with an HTTP request, like a button on the wall. It doesn't need a session or gRPC:
+```
+curl -X POST https://transcription.example.com/webhook/<uuid>
+```
+Admins manage them with `WebhookAdmin`. Every webhook does one thing in one room.
+
+Every webhook is a document in the `webhooks` collection:
+| Field | Purpose |
+| --- | --- |
+| `_id` | UUID, generated when it's added, and the end of the URL |
+| `state` | `ACTIVE` or `DISABLED` |
+| `action` | The `room_uuid`, and the `verb`: `START`, `PAUSE`, or `STOP` |
+| `last_call` | The last time it was called: the `time`, a copy of the `action` and the `room_name`, and the `problem` if it didn't work. Calls while it's disabled don't count. |
+
+**Actions:** They do the same as the requests of `TranscriptionService`, so everything in [Recording](#recording) is true for them too.
+| Verb | Not recording | Recording | Paused |
+| --- | --- | --- | --- |
+| `START` | Starts | Nothing | Goes on |
+| `PAUSE` | 409 | Pauses | Nothing |
+| `STOP` | Nothing | Stops | Stops |
+
+**Stopping:** The answer comes right away. What was already said is still transcribed after that, the same as when someone stops it in the app.
+
+**Answers:** Plain text, `OK` or what is wrong.
+| Status | Meaning |
+| --- | --- |
+| 200 | The room is now how the webhook wants it, also if it already was |
+| 404 | The webhook or its room doesn't exist |
+| 405 | It wasn't a `POST`. Other methods don't work, because some programs open every link they see, and that would start a recording. |
+| 409 | It can't be done right now. For example, the webhook is disabled, or the microphone is offline. |
+| 503 | The database has a problem. Try again later. |
+
+**The URL is the password.** Everyone who knows it can use the webhook, so it's never logged here. Use `https`, and don't log paths in the proxy. If someone else got it, delete the webhook and add a new one.
 
 ## Chats
 Everyone from staff up can ask an LLM about a transcription. **The answers can be wrong**, so clients have to tell the user. What is in a chat is never logged.
@@ -231,7 +274,7 @@ Every chat is a document in the `conversations` collection:
 | `problem` | Why there is no answer to the last message |
 | `chunks` | The conversation. Each one has an `actor`, which is `USER`, `CONTEXT`, or `AI`, its `text`, and its `time`. Only added to. |
 
-**Starting:** Only after the recording was stopped, and all of its text is saved. That can take up to 30 seconds. The chat starts with `CONTEXT`: the whole transcription, with the time of every line, and the LLM context of the user if they have one. Both are copied, so changing them later doesn't change old chats. After that comes the first message.
+**Starting:** Only after the recording was stopped, and all of its text is saved. That can take a few seconds. The chat starts with `CONTEXT`: the whole transcription, with the time of every line, and the LLM context of the user if they have one. Both are copied, so changing them later doesn't change old chats. After that comes the first message.
 
 **Who can see it:** Users only see their own chats. Admins can read all of them, but only the owner can send messages. For everyone else, the chat doesn't exist.
 
@@ -342,6 +385,7 @@ Requests that need more than being logged in are listed in `requirements` in `sr
 var requirements = []Requirement{
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(allOf(genwebhook.WebhookAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(
 		genroom.RoomService_AddRoom_FullMethodName,
 		genroom.RoomService_EditRoom_FullMethodName,
@@ -365,10 +409,10 @@ var requirements = []Requirement{
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
 - `allOf` is every request of a service, including ones that are added later.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for the last six also to the rooms, transcriptions, chats, question trees, analyses, or microphone servers. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for the last seven also to the rooms, transcriptions, chats, question trees, analyses, webhooks, or microphone servers. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
 
 - **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
@@ -387,7 +431,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | Type | Meaning |
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
-| `NOT_FOUND` | The user, session, room, transcription, chat, question tree, analysis, microphone, or microphone server doesn't exist. Also for a chat of someone else. |
+| `NOT_FOUND` | The user, session, room, transcription, chat, question tree, analysis, webhook, microphone, or microphone server doesn't exist. Also for a chat of someone else. |
 | `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the question tree belongs to someone else, or the microphone server is offline. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
@@ -421,6 +465,7 @@ Database errors, and errors from the connection to a microphone server, are only
 | `conversations` | Chats about the transcriptions, see [Chats](#chats) |
 | `question_trees` | The libraries of [question trees](#question-trees). Has an index on `owner_uuid`. |
 | `analyses` | Answers to the questions of a tree, see [Analyses](#analyses) |
+| `webhooks` | [Webhooks](#webhooks), and when they were last called |
 | `microphone_servers` | Microphone servers, with the microphones that were available the last time they sent them |
 
 The indexes are made when the server starts.
@@ -440,7 +485,7 @@ db.getSiblingDB("admin").createUser({
 Never give the root account to the server. The tests do use it, because they make and drop their own databases.
 
 ## Configuration
-Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`, `MONGO_DIRECT`, and the ones for the first admin. The ones for development are in `local-dev/env`.
+Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`, `SERVER_HTTP_IP`, `MONGO_DIRECT`, and the ones for the first admin. The ones for development are in `local-dev/env`.
 
 The server checks them when it starts, and stops if a number is out of range. New ones need a check in `getProblems` in `src/config/server_config.go`.
 
@@ -448,6 +493,9 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | --- | --- | --- |
 | `SERVER_GRPC_PORT` | 50051 | Port to listen on |
 | `SERVER_GRPC_IP` | | IP to listen on. All of them if it isn't set. |
+| `SERVER_HTTP_PORT` | 8080 | Port for [webhooks](#webhooks) |
+| `SERVER_HTTP_IP` | | IP to listen on for webhooks. All of them if it isn't set. |
+| `WEBHOOK_URL` | http://localhost:8084 | Where other programs reach the HTTP server. The URLs of webhooks start with this. |
 | `AI_URL` | http://transcription-ai:50051 | Where [transcription-ai](https://github.com/clintonveterinaryclinic/transcription-ai) is |
 | `MAX_RECORDINGS` | 4 | Max number of rooms that can be recorded at once, at most 20. `AI_MAX_STREAMS` of `transcription-ai` has to be higher. |
 | `MONGO_REPLICA_URIS` | mongodb:27017 | Comma separated `host:port` list |
@@ -484,10 +532,10 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 MongoDB is forwarded to port 8050, but the replica set tells clients to connect to `mongodb:27017`, which only exists inside of Docker. `MONGO_DIRECT` ignores that and stays on the host you give it:
 ```
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
-export MONGO_REPLICA_URIS=127.0.0.1:8050 MONGO_DIRECT=true SERVER_GRPC_IP=127.0.0.1 SERVER_GRPC_PORT=8081 AI_URL=http://127.0.0.1:8083
+export MONGO_REPLICA_URIS=127.0.0.1:8050 MONGO_DIRECT=true SERVER_GRPC_IP=127.0.0.1 SERVER_GRPC_PORT=8081 SERVER_HTTP_IP=127.0.0.1 SERVER_HTTP_PORT=8084 AI_URL=http://127.0.0.1:8083
 go run .
 ```
-Stop the dev container first, because it uses port 8081 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
+Stop the dev container first, because it uses ports 8081 and 8084 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
 
 ## Building
 ```
@@ -501,22 +549,23 @@ It gets its settings from environment variables, like in development. See [Deplo
 The server doesn't encrypt anything. Without TLS, anyone on the network can read passwords and session tokens. **Don't use it outside of development until all of these are true:**
 - [ ] A proxy that supports gRPC, like [Caddy](#caddy) or nginx, is in front of the server and does the TLS.
 - [ ] Clients connect to the proxy with `https://`. The app only uses TLS if the host starts with that.
-- [ ] The server can't be reached without the proxy. If they are on the same computer, set `SERVER_GRPC_IP=127.0.0.1`. Otherwise, the network between them has to be private and trusted.
+- [ ] The server can't be reached without the proxy. If they are on the same computer, set `SERVER_GRPC_IP` and `SERVER_HTTP_IP` to `127.0.0.1`. Otherwise, the network between them has to be private and trusted.
 - [ ] The proxy doesn't close quiet streams. They can go hours without sending anything, and nginx stops them after 60 seconds by default (`grpc_read_timeout`).
 - [ ] MongoDB can't be reached from outside, and doesn't use the passwords from `db.env`.
 - [ ] The server uses [its own MongoDB account](#the-account-of-the-server), not root.
 - [ ] `FIRST_ADMIN_USERNAME` and `FIRST_ADMIN_PASSWORD` are [removed](#making-the-first-admin) after the first start.
 
-To check the first three, connect from another computer. `https://` has to work through the proxy, and the server's own port has to be closed.
+To check the first three, connect from another computer. `https://` has to work through the proxy, and the server's own ports have to be closed.
 
 ### Caddy
 This is enough for a server on the same computer. `h2c` is needed because gRPC only works with HTTP/2:
 ```
 transcription.example.com {
+	reverse_proxy /webhook/* 127.0.0.1:8080
 	reverse_proxy h2c://127.0.0.1:50051
 }
 ```
-Caddy gets the certificate by itself. Clients then connect to `https://transcription.example.com`.
+Caddy gets the certificate by itself. Clients then connect to `https://transcription.example.com`. Webhooks use the same address, so set `WEBHOOK_URL` to that too.
 
 ## Tests
 Run these in a dev container terminal, with the databases started:
@@ -524,7 +573,7 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./...
 ```
-The repository, login, admin, search, room, recording, chat, question tree, analysis, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 
@@ -541,7 +590,7 @@ There are no tests for the rest of logging in or most of the handlers yet.
 6. Add a request to `local-dev/bruno`, and describe it in its docs.
 7. Update the table in [Requests](#requests).
 
-Requests need a session unless you add them to `isPublic`. Everyone who is logged in can use them, unless you add them to `requirements` or they are in `UserAdmin` or `MicrophoneAdmin`. See [Permissions](#permissions).
+Requests need a session unless you add them to `isPublic`. Everyone who is logged in can use them, unless you add them to `requirements` or they are in `UserAdmin`, `WebhookAdmin`, or `MicrophoneAdmin`. See [Permissions](#permissions).
 
 `local-dev` is its own repo, so commit and push the changes there too.
 

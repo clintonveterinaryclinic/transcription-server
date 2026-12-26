@@ -28,7 +28,7 @@ type Chunk struct {
 	Text string `bson:"text"`
 }
 
-// User is who started it, copied from the user
+// User is who started it, copied from the user. For a webhook, it only has a name.
 type User struct {
 	UUID uuid.UUID `bson:"user_uuid"`
 

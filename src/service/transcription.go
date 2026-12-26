@@ -43,6 +43,29 @@ func SvcStartRecording(ctx context.Context, db *mongo.Database, dbUser *user.DBU
 	if problem != nil {
 		return nil, problem
 	}
+	started, problem := startRecording(ctx, db, roomUUID,
+		transcription.User{UUID: dbUser.UUID, Username: dbUser.Username, Name: dbUser.FirstName + " " + dbUser.LastName})
+	if problem != nil {
+		return nil, problem
+	}
+	log.Info("User %s started recording in %s, transcription %s", dbUser.Username, started.RoomName, started.UUID)
+	return started, nil
+}
+
+// startRecording starts recording in a room, for a user or a webhook.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - roomUUID:
+//   - startedBy: Saved in the transcription
+//
+// # Returns
+//
+//   - *transcription.DBTranscription: Nil if there was a problem
+//   - *genutil.Problem: Safe to send to the client. Nil if it was started.
+func startRecording(ctx context.Context, db *mongo.Database, roomUUID uuid.UUID, startedBy transcription.User) (*transcription.DBTranscription, *genutil.Problem) {
 	unavailable := func(message string) *genutil.Problem {
 		return &genutil.Problem{ProblemType: genutil.ProblemType_UNAVAILABLE, Message: message, Field: new(genutil.Field_ROOM_UUID)}
 	}
@@ -80,7 +103,7 @@ func SvcStartRecording(ctx context.Context, db *mongo.Database, dbUser *user.DBU
 		RoomName:   dbRoom.Name,
 		RoomUUID:   dbRoom.UUID,
 		Microphone: *dbRoom.Microphone,
-		StartedBy:  transcription.User{UUID: dbUser.UUID, Username: dbUser.Username, Name: dbUser.FirstName + " " + dbUser.LastName},
+		StartedBy:  startedBy,
 		Started:    now.Unix(),
 		State:      gentranscription.RecordingState_RECORDING,
 		ResumedMs:  new(now.UnixMilli()),
@@ -89,7 +112,6 @@ func SvcStartRecording(ctx context.Context, db *mongo.Database, dbUser *user.DBU
 	if problem := repository.AddTranscription(ctx, db, started); problem != nil {
 		return nil, problem
 	}
-	log.Info("User %s started recording in %s, transcription %s", dbUser.Username, started.RoomName, started.UUID)
 	return &started, nil
 }
 

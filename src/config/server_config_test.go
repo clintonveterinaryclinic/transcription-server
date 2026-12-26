@@ -20,6 +20,7 @@ func valid() ServerConfig {
 		TreeNameMaxLen: 64, TreeDescriptionMaxLen: 500, TreeQuestionMaxLen: 200, MaxSessions: 5, MaxPasswordAttempts: 5,
 		SessionTokenLen: 21, SessionLengthSeconds: 604800, WatchSessionsPollingPeriodS: 1, MaxOpenStreams: 500,
 		AIURL: "http://127.0.0.1:50051", MaxRecordings: 4,
+		HTTPPort: 8080, WebhookURL: "http://localhost:8084",
 	}
 }
 
@@ -37,6 +38,8 @@ func TestGetProblems(t *testing.T) {
 	for want, change := range map[string]func(*ServerConfig){
 		"SERVER_GRPC_PORT is 0":                func(c *ServerConfig) { c.ServerPort = 0 },
 		"SERVER_GRPC_PORT is 65536":            func(c *ServerConfig) { c.ServerPort = 65536 },
+		"SERVER_HTTP_PORT is 0":                func(c *ServerConfig) { c.HTTPPort = 0 },
+		"WEBHOOK_URL must":                     func(c *ServerConfig) { c.WebhookURL = "localhost:8084" },
 		"SERVER_PASSWORD_COST is 3":            func(c *ServerConfig) { c.PasswordHashCost = 3 },
 		"SERVER_PASSWORD_COST is 32":           func(c *ServerConfig) { c.PasswordHashCost = 32 },
 		"MONGO_PING_TIMEOUT_SECONDS is 0":      func(c *ServerConfig) { c.MongoPingTimeoutSeconds = 0 },
