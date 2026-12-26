@@ -197,20 +197,20 @@ func SvcGetTranscriptions(ctx context.Context, db *mongo.Database, req *gentrans
 //   - db: DB Client
 //   - drafts: Has what is being said right now
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - req: Request from the client
 //   - send: Sends a response to the client
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcWatchTranscription(ctx context.Context, db *mongo.Database, drafts *recorder.Recorder, dbUser *user.DBUser, hashedSessionToken string, req *gentranscription.WatchTranscriptionRequest, send func(*gentranscription.WatchTranscriptionResponse) error) error {
+func SvcWatchTranscription(ctx context.Context, db *mongo.Database, drafts *recorder.Recorder, dbUser *user.DBUser, credential user.Credential, req *gentranscription.WatchTranscriptionRequest, send func(*gentranscription.WatchTranscriptionResponse) error) error {
 	transcriptionUUID, problem := parseUUID(genutil.Field_TRANSCRIPTION_UUID, req.GetTranscriptionUuid())
 	if problem != nil {
 		return status.Error(codes.InvalidArgument, "The UUID of the transcription isn't valid")
 	}
 
-	return watchText(ctx, db, dbUser, hashedSessionToken, transcription.Collection, func(ctx context.Context, current *user.DBUser) (*gentranscription.Transcription, error) {
+	return watchText(ctx, db, dbUser, credential, transcription.Collection, func(ctx context.Context, current *user.DBUser) (*gentranscription.Transcription, error) {
 		if !current.HasPrivileges(genuser.Privileges_STAFF) {
 			return nil, status.Error(codes.PermissionDenied, "Only staff, doctors, and admins can do this")
 		}

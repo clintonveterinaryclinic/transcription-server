@@ -167,7 +167,7 @@ func TestWatchRooms(t *testing.T) {
 	exam10 := add("Exam 10")
 
 	step := 0
-	err := SvcWatchRooms(ctx, db, &neo, "token", func(response *genroom.WatchRoomsResponse) error {
+	err := SvcWatchRooms(ctx, db, &neo, withToken, func(response *genroom.WatchRoomsResponse) error {
 		var got []string
 		for _, sent := range response.Rooms {
 			got = append(got, sent.Name)
@@ -226,7 +226,7 @@ func TestWatchRoomsPrivileges(t *testing.T) {
 	}
 
 	sent := 0
-	err := SvcWatchRooms(ctx, db, &neo, "token", func(*genroom.WatchRoomsResponse) error {
+	err := SvcWatchRooms(ctx, db, &neo, withToken, func(*genroom.WatchRoomsResponse) error {
 		sent++
 		switch sent {
 		case 1:

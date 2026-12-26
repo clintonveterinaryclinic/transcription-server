@@ -33,14 +33,14 @@ import (
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - send: Sends a response to the client
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcWatchRooms(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(*genroom.WatchRoomsResponse) error) error {
-	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(ctx context.Context, current *user.DBUser) (*genroom.WatchRoomsResponse, error) {
+func SvcWatchRooms(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, send func(*genroom.WatchRoomsResponse) error) error {
+	return watchWhileLoggedIn(ctx, db, dbUser, credential, send, func(ctx context.Context, current *user.DBUser) (*genroom.WatchRoomsResponse, error) {
 		if !current.HasPrivileges(genuser.Privileges_STAFF) {
 			return nil, status.Error(codes.PermissionDenied, "Only staff, doctors, and admins can do this")
 		}

@@ -33,7 +33,7 @@ func (s *Server) WatchRooms(req *genroom.WatchRoomsRequest, stream grpc.ServerSt
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchRooms(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
+	return service.SvcWatchRooms(stream.Context(), db, info.User, info.Credential, stream.Send)
 }
 
 // AddRoom adds a new room

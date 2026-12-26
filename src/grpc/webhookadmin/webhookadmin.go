@@ -33,7 +33,7 @@ func (s *Server) WatchWebhooks(req *genwebhook.WatchWebhooksRequest, stream grpc
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchWebhooks(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
+	return service.SvcWatchWebhooks(stream.Context(), db, info.User, info.Credential, stream.Send)
 }
 
 // AddWebhook adds a new webhook

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
@@ -218,7 +219,7 @@ func GetAllUsersInState(ctx context.Context, db *mongo.Database, states []genuse
 //   - ctx: Context of the request. Cancel it to stop watching.
 //   - db: DB Client
 //   - userUUID: UUID of the user to watch
-//   - others: Collections to also watch. Uses one change stream for everything, because each one keeps a connection busy.
+//   - others: Collections to also watch. Can also be the users, to watch all of them. Uses one change stream for everything, because each one keeps a connection busy.
 //
 // # Returns
 //
@@ -250,8 +251,11 @@ func WatchUser(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, othe
 		}
 
 		for stream.Next(ctx) {
-			// Changes in the other collections don't change the user
-			if stream.Current.Lookup("ns", "coll").StringValue() == user.Collection {
+			// Changes in the other collections don't change the user. If one of those is also
+			// the users, then it can be about someone else. Not OK if it isn't about a document,
+			// like when a collection is dropped.
+			_, id, _ := stream.Current.Lookup("documentKey", "_id").BinaryOK()
+			if stream.Current.Lookup("ns", "coll").StringValue() == user.Collection && bytes.Equal(id, userUUID[:]) {
 				var event struct {
 					FullDocument *user.DBUser `bson:"fullDocument"`
 				}
@@ -380,7 +384,9 @@ func makeUserNotFoundProblem() *genutil.Problem {
 	}
 }
 
-// UpdateUserState changes the state of a user, and removes all of their sessions.
+// UpdateUserState changes the state of a user, and removes all of their sessions. Also
+// removes their API keys if they are deleted. In other states those stay, but only work
+// while the user is ACTIVE.
 // An admin can only be ACTIVE or DISABLED, anything else can only be done in the
 // database itself.
 //
@@ -403,7 +409,11 @@ func UpdateUserState(ctx context.Context, db *mongo.Database, userUUID uuid.UUID
 	if !allowedForAdmins {
 		filter["privileges"] = bson.M{"$ne": genuser.Privileges_ADMIN}
 	}
-	updated, problem := setUserFields(ctx, db, filter, bson.M{"state": state, "sessions": bson.A{}})
+	fields := bson.M{"state": state, "sessions": bson.A{}}
+	if state == genuser.State_DELETED {
+		fields["api_keys"] = bson.A{}
+	}
+	updated, problem := setUserFields(ctx, db, filter, fields)
 	if problem != nil || updated != nil {
 		return updated, problem
 	}
@@ -603,7 +613,7 @@ func ChangeUserPassword(ctx context.Context, db *mongo.Database, userUUID uuid.U
 //
 // # Returns
 //
-//   - []user.DBUser: List of users that match the search. Empty if no matches. HashedPassword and Sessions are always empty, so don't save these users back to the database.
+//   - []user.DBUser: List of users that match the search. Empty if no matches. HashedPassword, Sessions, and APIKeys are always empty, so don't save these users back to the database.
 //   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
 func SearchUsers(ctx context.Context, db *mongo.Database, search string, limit int64, states []genuser.State) ([]user.DBUser, *genutil.Problem) {
 	if len(states) == 0 || limit <= 0 {
@@ -627,7 +637,7 @@ func SearchUsers(ctx context.Context, db *mongo.Database, search string, limit i
 		{{Key: "$set", Value: bson.D{{Key: "state_order", Value: bson.D{{Key: "$indexOfArray", Value: bson.A{states, "$state"}}}}}}},
 		{{Key: "$sort", Value: bson.D{{Key: "state_order", Value: 1}, {Key: "first_name", Value: 1}, {Key: "_id", Value: 1}}}},
 		{{Key: "$limit", Value: limit}},
-		{{Key: "$unset", Value: bson.A{"state_order", "hashed_password", "sessions"}}},
+		{{Key: "$unset", Value: bson.A{"state_order", "hashed_password", "sessions", "api_keys"}}},
 	}
 
 	var users []user.DBUser

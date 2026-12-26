@@ -33,7 +33,7 @@ func (s *Server) WatchTrees(req *gentree.WatchTreesRequest, stream grpc.ServerSt
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchTrees(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
+	return service.SvcWatchTrees(stream.Context(), db, info.User, info.Credential, stream.Send)
 }
 
 // GetTree gets a question tree with its questions

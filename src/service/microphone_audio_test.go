@@ -139,7 +139,7 @@ func TestStreamAudio(t *testing.T) {
 			// Not while sending, then the client would be slow and lose audio
 			var changes sync.WaitGroup
 			defer changes.Wait()
-			err := SvcStreamAudio(ctx, db, d.admin, "token", &genmicrophone.StreamAudioRequest{MicrophoneServerUuid: d.server.UUID.String(), MicrophoneUuid: micUUID.String()},
+			err := SvcStreamAudio(ctx, db, d.admin, withToken, &genmicrophone.StreamAudioRequest{MicrophoneServerUuid: d.server.UUID.String(), MicrophoneUuid: micUUID.String()},
 				func(response *genmicrophone.StreamAudioResponse) error {
 					sending.Lock()
 					defer sending.Unlock()
@@ -195,7 +195,7 @@ func TestStreamAudioRefused(t *testing.T) {
 	}
 
 	listen := func(token, server, mic string) error {
-		return SvcStreamAudio(t.Context(), db, admin, token, &genmicrophone.StreamAudioRequest{MicrophoneServerUuid: server, MicrophoneUuid: mic},
+		return SvcStreamAudio(t.Context(), db, admin, user.Credential{HashedSessionToken: token}, &genmicrophone.StreamAudioRequest{MicrophoneServerUuid: server, MicrophoneUuid: mic},
 			func(*genmicrophone.StreamAudioResponse) error {
 				t.Error("got audio")
 				return nil
@@ -249,7 +249,7 @@ func TestSlowListener(t *testing.T) {
 	received := 0
 	var last atomic.Int64
 	last.Store(-1)
-	err := SvcStreamAudio(t.Context(), db, admin, "token", &genmicrophone.StreamAudioRequest{MicrophoneServerUuid: server.UUID.String(), MicrophoneUuid: uuid.NewString()},
+	err := SvcStreamAudio(t.Context(), db, admin, withToken, &genmicrophone.StreamAudioRequest{MicrophoneServerUuid: server.UUID.String(), MicrophoneUuid: uuid.NewString()},
 		func(response *genmicrophone.StreamAudioResponse) error {
 			number := response.Chunk.GetFirstSample() / microphonetest.ChunkSamples
 			if number <= last.Load() || !proto.Equal(response.Chunk, microphonetest.MakeChunk(int(number))) {

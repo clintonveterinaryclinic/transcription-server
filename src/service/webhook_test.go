@@ -127,7 +127,7 @@ func TestWatchWebhooks(t *testing.T) {
 
 	responses, ended := make(chan *genwebhook.WatchWebhooksResponse, 10), make(chan error, 1)
 	go func() {
-		ended <- SvcWatchWebhooks(ctx, db, &admin, "token", func(response *genwebhook.WatchWebhooksResponse) error {
+		ended <- SvcWatchWebhooks(ctx, db, &admin, withToken, func(response *genwebhook.WatchWebhooksResponse) error {
 			responses <- response
 			return nil
 		})

@@ -192,7 +192,7 @@ func TestWatchMicrophoneServers(t *testing.T) {
 	server := addMicrophoneServer(t, db, 1)
 
 	step := 0
-	err := SvcWatchMicrophoneServers(ctx, db, &neo, "token", func(response *genmicrophone.WatchMicrophoneServersResponse) error {
+	err := SvcWatchMicrophoneServers(ctx, db, &neo, withToken, func(response *genmicrophone.WatchMicrophoneServersResponse) error {
 		step++
 		servers := response.MicrophoneServers
 		if len(servers) != 1 {

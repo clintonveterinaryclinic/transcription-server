@@ -33,7 +33,7 @@ func (s *Server) WatchMyDetails(req *genuser.WatchMyDetailsRequest, stream grpc.
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchMyDetails(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
+	return service.SvcWatchMyDetails(stream.Context(), db, info.User, info.Credential, stream.Send)
 }
 
 // UpdateMyDetails changes the details of the user who made the request

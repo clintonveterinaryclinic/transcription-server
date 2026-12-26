@@ -8,9 +8,20 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 )
 
-const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()"
+const alphanumeric = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+const charset = alphanumeric + "!@#$%^&*()"
 
 func MakeRandomString(length int) *string {
+	return makeRandomFrom(charset, length)
+}
+
+// MakeRandomAlphanumeric is MakeRandomString with only letters and numbers. For what people
+// put in scripts and config files, where the other characters can mean something.
+func MakeRandomAlphanumeric(length int) string {
+	return *makeRandomFrom(alphanumeric, length)
+}
+
+func makeRandomFrom(charset string, length int) *string {
 	result := make([]byte, length)
 	max := big.NewInt(int64(len(charset)))
 

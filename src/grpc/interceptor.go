@@ -21,13 +21,26 @@ import (
 // SessionTokenKey is the metadata key clients send their session token in
 const SessionTokenKey = "x-session-token"
 
+// APIKeyKey is the metadata key devices and programs send their API key in, instead of a
+// session token
+const APIKeyKey = "x-api-key"
+
 // AuthInfo is who made a request, see GetAuthInfo
 type AuthInfo struct {
-	// The user who is logged in, as they were when the request started
+	// The user who is logged in or who the API key belongs to, as they were when the
+	// request started
 	User *user.DBUser
 
-	// Hash of the session token the request was made with
-	HashedSessionToken string
+	// The session or API key the request was made with
+	Credential user.Credential
+}
+
+// describe is who made the request, for the logs
+func (i *AuthInfo) describe() string {
+	if i.Credential.IsAPIKey() {
+		return i.User.Username + " with API key " + i.Credential.APIKeyUUID.String()
+	}
+	return i.User.Username
 }
 
 // Key of the AuthInfo in the context. Its own type so nothing else can use the
@@ -42,13 +55,14 @@ type authInfoKey struct{}
 //
 // # Returns
 //
-//   - *AuthInfo: Who made the request. Never nil in requests that need a session, always nil in the ones that don't, see isPublic.
+//   - *AuthInfo: Who made the request. Never nil in requests that need a session or API key, always nil in the ones that don't, see isPublic.
 func GetAuthInfo(ctx context.Context) *AuthInfo {
 	info, _ := ctx.Value(authInfoKey{}).(*AuthInfo)
 	return info
 }
 
-// UnaryAuthInterceptor makes sure that normal requests have a valid session.
+// UnaryAuthInterceptor makes sure that normal requests have a valid session or API
+// key.
 //
 // # Parameters
 //
@@ -67,9 +81,9 @@ func UnaryAuthInterceptor(db *mongo.Database) grpc.UnaryServerInterceptor {
 	}
 }
 
-// StreamAuthInterceptor makes sure that streams have a valid session. Only
-// checked when the stream starts, so streams have to end themselves when the
-// session does.
+// StreamAuthInterceptor makes sure that streams have a valid session or API key.
+// Only checked when the stream starts, so streams have to end themselves when the
+// session or API key does.
 //
 // # Parameters
 //
@@ -99,8 +113,8 @@ func (s *authenticatedStream) Context() context.Context {
 	return s.ctx
 }
 
-// isPublic is if a method can be called without a session. Everything that
-// isn't listed here needs one.
+// isPublic is if a method can be called without a session or API key. Everything
+// that isn't listed here needs one.
 //
 // # Parameters
 //
@@ -114,7 +128,9 @@ func isPublic(fullMethod string) bool {
 		strings.HasPrefix(fullMethod, "/"+gennoauth.NoAuth_ServiceDesc.ServiceName+"/")
 }
 
-// authenticate checks the session token of a request.
+// authenticate checks the session token or API key of a request. Refuses requests with
+// more than one, so it's always clear which one counts. The client gets the same message
+// for everything that is wrong, and the reason is only in the logs.
 //
 // # Parameters
 //
@@ -131,23 +147,37 @@ func authenticate(ctx context.Context, db *mongo.Database, fullMethod string) (c
 		return ctx, nil
 	}
 
+	notLoggedIn := status.Error(codes.Unauthenticated, "Not logged in")
 	tokens := metadata.ValueFromIncomingContext(ctx, SessionTokenKey)
-	if len(tokens) != 1 {
-		log.Warn("Request to %s without a session token", fullMethod)
-		return nil, status.Error(codes.Unauthenticated, "Not logged in")
+	apiKeys := metadata.ValueFromIncomingContext(ctx, APIKeyKey)
+	if len(tokens)+len(apiKeys) != 1 {
+		// Only how many, never log what is in them
+		log.Warn("Request to %s with %d session tokens and %d API keys, instead of one", fullMethod, len(tokens), len(apiKeys))
+		return nil, notLoggedIn
 	}
 
-	dbUser, hashedToken, problem := service.GetUserFromSessionToken(ctx, db, tokens[0])
+	var info AuthInfo
+	var problem *genutil.Problem
+	name := "session token"
+	if len(apiKeys) == 1 {
+		name = "API key"
+		info.User, info.Credential, problem = service.GetUserFromAPIKey(ctx, db, apiKeys[0])
+	} else {
+		info.User, info.Credential, problem = service.GetUserFromSessionToken(ctx, db, tokens[0])
+	}
 	if problem != nil {
-		// Not Unauthenticated, the session may still be valid
-		return nil, status.Error(codes.Unavailable, "Unable to check your session. Try again later.")
+		// Not Unauthenticated, it may still be valid
+		return nil, status.Error(codes.Unavailable, "Unable to check your "+name+". Try again later.")
 	}
-	if dbUser == nil {
-		log.Warn("Request to %s with an invalid session token", fullMethod)
-		return nil, status.Error(codes.Unauthenticated, "Not logged in")
+	if info.User == nil {
+		log.Warn("Request to %s with an invalid %s", fullMethod, name)
+		return nil, notLoggedIn
 	}
-
-	return context.WithValue(ctx, authInfoKey{}, &AuthInfo{User: dbUser, HashedSessionToken: hashedToken}), nil
+	if info.Credential.IsAPIKey() {
+		// What the handlers log only has the user
+		log.Info("Request to %s from %s", fullMethod, info.describe())
+	}
+	return context.WithValue(ctx, authInfoKey{}, &info), nil
 }
 
 // StreamLimitInterceptor refuses new streams when too many are open. Put it after

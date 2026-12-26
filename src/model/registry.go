@@ -5,6 +5,7 @@ import (
 	"reflect"
 
 	genanalysis "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/analysis/v1"
+	genapikey "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/apikey/v1"
 	genchat "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/chat/v1"
 	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
@@ -22,6 +23,7 @@ var (
 	analysisStateType  = reflect.TypeOf(genanalysis.AnalysisState(0))
 	webhookStateType   = reflect.TypeOf(genwebhook.WebhookState(0))
 	webhookVerbType    = reflect.TypeOf(genwebhook.WebhookVerb(0))
+	apiKeyStateType    = reflect.TypeOf(genapikey.ApiKeyState(0))
 	uuidType           = reflect.TypeOf(uuid.UUID{})
 )
 
@@ -47,6 +49,7 @@ func NewRegistry() *bson.Registry {
 	registerEnum(reg, analysisStateType, genanalysis.AnalysisState_name, genanalysis.AnalysisState_value)
 	registerEnum(reg, webhookStateType, genwebhook.WebhookState_name, genwebhook.WebhookState_value)
 	registerEnum(reg, webhookVerbType, genwebhook.WebhookVerb_name, genwebhook.WebhookVerb_value)
+	registerEnum(reg, apiKeyStateType, genapikey.ApiKeyState_name, genapikey.ApiKeyState_value)
 	reg.RegisterTypeEncoder(uuidType, bson.ValueEncoderFunc(encodeUUID))
 	reg.RegisterTypeDecoder(uuidType, bson.ValueDecoderFunc(decodeUUID))
 

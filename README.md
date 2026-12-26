@@ -15,6 +15,9 @@ It records what is said in a room as text. The microphones are on [transcription
 - [Question trees](#question-trees)
 - [Analyses](#analyses)
 - [Sessions](#sessions)
+- [API keys](#api-keys)
+- [Interceptors](#interceptors)
+- [Permissions](#permissions)
 - [Streams](#streams)
 - [Errors](#errors)
 - [Database](#database)
@@ -75,13 +78,27 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `LogoutHere` | Logged in | Ends this session |
 | | `LogoutSomewhere` | Logged in | Ends one of your sessions by its UUID |
 | | `LogoutEverywhere` | Logged in | Ends all of your sessions |
+| `ApiKeyService` | `CreateApiKey` | Logged in, not with an API key | Makes an [API key](#api-keys) for yourself |
+| | `GetThisApiKeyDetails` | Only API keys | The API key this request was made with, and how long it still works |
+| | `WatchApiKeys` | Logged in | Streams your API keys |
+| | `PauseApiKey` | Logged in | Stops one of your API keys from working, until it's resumed |
+| | `PauseAllApiKeys` | Logged in | Pauses all of your API keys |
+| | `ResumeApiKey` | Logged in, not with an API key | Lets a paused API key work again |
+| | `DeleteApiKey` | Logged in | Deletes one of your API keys |
+| | `DeleteAllApiKeys` | Logged in | Deletes all of your API keys |
+| `ApiKeyAdmin` | `WatchApiKeys` | `ADMIN` | Streams the API keys of everyone, and whose they are |
+| | `PauseApiKey` | `ADMIN` | Pauses an API key of anyone |
+| | `PauseAllApiKeys` | `ADMIN` | Pauses the API keys of everyone |
+| | `ResumeApiKey` | `ADMIN`, not with an API key | Lets a paused API key of anyone work again |
+| | `DeleteApiKey` | `ADMIN` | Deletes an API key of anyone |
+| | `DeleteAllApiKeys` | `ADMIN` | Deletes the API keys of everyone |
 | `UserService` | `WatchMyDetails` | Logged in | Streams your details |
 | | `UpdateMyDetails` | Logged in | Changes your first name, last name, alias, or [LLM context](#llm-context) |
 | | `SearchForUser` | `STAFF` and up | Finds active users. Admins find users in every state. |
 | `UserAdmin` | `SearchForUser` | `ADMIN` | Finds users in every state |
-| | `RegisterUser` | `ADMIN` | Adds a new user, who can log in right away |
+| | `RegisterUser` | `ADMIN`, not with an API key | Adds a new user, who can log in right away |
 | | `UpdateUser` | `ADMIN` | Changes the first name, last name, or alias of a user |
-| | `ChangeUserPassword` | `ADMIN` | Changes a password, and logs the user out everywhere |
+| | `ChangeUserPassword` | `ADMIN`, not with an API key | Changes a password, and logs the user out everywhere |
 | | `ResetPasswordAttempts` | `ADMIN` | Unlocks a user who used the wrong password too many times |
 | | `UpdateUserState` | `ADMIN` | Activates, disables, or deletes a user, and logs them out everywhere |
 | | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
@@ -123,7 +140,9 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `UpdateMicrophoneSettings` | `ADMIN` | Changes the gain, high pass, or low pass of a microphone |
 | | `StreamAudio` | `ADMIN` | Streams the audio of a microphone, to listen to it |
 
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
+Everything also works with an [API key](#api-keys) of a user who can do it, unless the table says something else or it's in `Auth`.
+
+`WatchSessions`, `WatchApiKeys`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
 
 Calling a webhook isn't in this table, because that's normal HTTP. See [Webhooks](#webhooks).
 
@@ -138,7 +157,7 @@ Update and edit requests only change the fields that are sent. Sending a blank a
 
 **Password attempts:** After `MAX_PASSWORD_ATTEMPTS` wrong passwords in a row, nobody can log in as that user until an admin uses `ResetPasswordAttempts` or `ChangeUserPassword`. Devices that are already logged in stay logged in. The right password sets the count back to 0.
 
-**State:** Only `ACTIVE` users can log in, which new users start in. The others are `PENDING_APPROVAL`, `DISABLED`, and `DELETED`. Deleted users stay in the database.
+**State:** Only `ACTIVE` users can log in, which new users start in. The others are `PENDING_APPROVAL`, `DISABLED`, and `DELETED`. Deleted users stay in the database, but their [API keys](#api-keys) don't.
 
 **Privileges:** From lowest to highest: `NONE`, `GUEST`, `STAFF`, `DOCTOR`, `ADMIN`. A user also has everything the lower ones can do. That's checked by comparing their numbers in the proto, so keep them in order.
 
@@ -193,7 +212,7 @@ The UUID of a microphone is made from the port it's plugged into, so a broken on
 ### Listening
 `StreamAudio` lets an admin listen to a microphone. Every listener gets their own connection to the microphone server, which is closed as soon as they stop. The audio isn't changed or saved here.
 
-- **Ending:** It ends with the session and with the admin privileges, like the [other streams](#streams), and also when the microphone server is deleted or gets another URL.
+- **Ending:** It ends with the session or API key, and with the admin privileges, like the [other streams](#streams), and also when the microphone server is deleted or gets another URL.
 - **Logs:** This can listen in on a room, so the server logs which admin starts and stops listening, and to which microphone and server.
 - **Microphone server doesn't answer:** If there is no audio for 5 seconds, the stream ends with `Unavailable`. A microphone also sends audio when it's quiet, so that means something is wrong.
 - **Slow clients:** At most 10 pieces of audio wait for a client, which is about 0.4 seconds. After that the oldest is dropped. `first_sample` isn't changed, so the client can see how much is missing. A client that doesn't accept anything for 30 seconds is stopped, because it may be gone while the microphone is still on.
@@ -373,7 +392,7 @@ Doctors and up can correct every answer with `CorrectAnswer`, in the analyses of
 - **At the same time:** Every correction is a new `turn`. So the AI can't save answers from before it, and when two people correct something at once, the second one is applied to the result of the first.
 
 ## Sessions
-Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
+Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`. Devices and programs can use an [API key](#api-keys) instead.
 
 - Only a SHA-256 hash of the token is saved, so the token can't be read from the database.
 - Sessions are saved inside their user. That way, checking the session limit and adding the session is one atomic update.
@@ -381,18 +400,62 @@ Logging in returns a session token. Send it in the `x-session-token` metadata of
 - An expired session can't be used, even if it's still in the database. They are removed when the user logs in, and while they have a `WatchSessions` stream open.
 - If the password or state changes while someone is logging in, they don't get a session.
 
-### Interceptors
+## API keys
+Let a device or program make requests without logging in, like a button in an exam room. Everyone can make some for themselves. An API key belongs to a user, and can do what that user can do right now.
+
+Send it in the `x-api-key` metadata, instead of `x-session-token`:
+```
+<uuid of the API key>.<secret>
+```
+A request with both, or with more than one of either, ends with `Unauthenticated`.
+
+They are saved inside their user, in `api_keys`:
+| Field | Purpose |
+| --- | --- |
+| `api_key_uuid` | UUID, generated when it's made. Isn't secret. Has a unique index, which is how the user is found. |
+| `name`, `description` | Human readable. The description is optional. |
+| `state` | `ACTIVE` or `PAUSED` |
+| `hashed_secret` | bcrypt hash of the secret, with the same cost as passwords. Has an index. |
+| `created` | Unix timestamp in seconds |
+| `expiration` | Unix timestamp in seconds. Missing if it never expires. |
+
+- **The key itself** is only in the response of `CreateApiKey`. It can't be found out later, so someone who loses it has to make a new one. The secret only has letters and numbers, so it works in scripts and config files.
+- **Why the UUID is in it:** A bcrypt hash can't be searched for, because every hash of the same secret is different.
+- **Limit:** A user can have `MAX_API_KEYS`. Paused and expired ones count too.
+- **What they can't do:** Make or resume API keys, and everything in `Auth`. They get `PermissionDenied`.
+- **When they work:** Only while they are active and not expired, and their owner is `ACTIVE`. That's read from the database for every request. The client gets the same answer for everything that is wrong, and the reason is in the logs of the server.
+- **Expired ones** stay in the list until someone deletes them. They can be paused and resumed, but still don't work.
+- **Changes to the user:** A new password doesn't change the API keys. Deleting the user deletes them. Disabling the user doesn't, so they work again when the user is active again.
+- **Admins** can see, pause, resume, and delete the ones of everyone with `ApiKeyAdmin`. They can't make them for others, or see the key.
+- **Logs:** Every request with an API key is logged with its UUID and its user. The key is never logged.
+
+**Speed:** bcrypt is slow on purpose, about 50 ms with a cost of 10. So the server remembers in memory which secrets were right, as their SHA-256 with the bcrypt hash that they belong to. Usually only the first request after a restart needs bcrypt. Everything else is still checked every time. Wrong secrets are never remembered, and at most 10,000 right ones are. See `secretCache` in `src/service/api_key_auth.go`.
+
+## Interceptors
 These run before every request, in this order. If one refuses, the request stops there.
-1. **Session:** Finds the user from their token. Handlers can get them with `grpcimpl.GetAuthInfo(ctx)`.
-2. **Permissions:** Checks that the user has the privileges for this request. See [below](#permissions).
+1. **Session or API key:** Finds the user from the session token or API key. Handlers can get both with `grpcimpl.GetAuthInfo(ctx)`.
+2. **Permissions:** Checks that the user has the privileges for this request, and if it can be made with an API key. See [below](#permissions).
 3. **Stream limit:** Checks that there aren't too many open streams, only for streams.
 
-New requests need a session by default. The exceptions are in `isPublic` in `src/grpc/interceptor.go`.
+New requests need a session or API key by default. The exceptions are in `isPublic` in `src/grpc/interceptor.go`.
 
-### Permissions
+## Permissions
 Requests that need more than being logged in are listed in `requirements` in `src/grpc/permissions.go`:
 ```go
 var requirements = []Requirement{
+	RequireSession(allOf(genauth.Auth_ServiceDesc)),
+	RequireSession(
+		genapikey.ApiKeyService_CreateApiKey_FullMethodName,
+		genapikey.ApiKeyService_ResumeApiKey_FullMethodName,
+		genapikey.ApiKeyAdmin_ResumeApiKey_FullMethodName,
+	),
+	// Otherwise the API key of an admin could be used to log in, and then to make more
+	RequireSession(
+		genuser.UserAdmin_RegisterUser_FullMethodName,
+		genuser.UserAdmin_ChangeUserPassword_FullMethodName,
+	),
+	RequireAPIKey(genapikey.ApiKeyService_GetThisApiKeyDetails_FullMethodName),
+	RequireAtLeastAdmin(allOf(genapikey.ApiKeyAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genwebhook.WebhookAdmin_ServiceDesc)),
@@ -422,18 +485,19 @@ var requirements = []Requirement{
 ```
 - **`RequireAtLeastStaff`** also allows everyone higher, so doctors and admins too. There is one for `Guest`, `Staff`, `Doctor`, and `Admin`. Use these unless you have a reason not to.
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
+- **`RequireSession`** refuses API keys. Use it for everything that needs the session. **`RequireAPIKey`** refuses sessions.
 - `allOf` is every request of a service, including ones that are added later.
 - A request that is listed more than once needs all of them.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, `StreamAudio`, and `WatchApiKeys` of `ApiKeyAdmin` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for the last seven also to the rooms, transcriptions, chats, question trees, analyses, webhooks, or microphone servers. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `WatchApiKeys` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and to the rooms, transcriptions, chats, question trees, analyses, webhooks, or microphone servers if it sends those. `WatchApiKeys` of `ApiKeyAdmin` gets the changes to every user. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
 
-- **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
+- **Ending:** The interceptor only checks the session or API key when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires. With an API key, also when that is paused, deleted, or expired.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
 - **Order of sessions:** The ones that expire first are at the top, then sorted by UUID.
-- **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session, and only needs one change stream for everything. For text that is added to, use `watchText`.
+- **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session or API key, and only needs one change stream for everything. For text that is added to, use `watchText`.
 - **Limit:** All users together can have `MAX_OPEN_STREAMS` open, and someone who listens to a microphone counts too. Every stream has one change stream. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
 
 ## Errors
@@ -447,7 +511,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | Type | Meaning |
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
-| `NOT_FOUND` | The user, session, room, transcription, chat, question tree, analysis, webhook, microphone, or microphone server doesn't exist. Also for a chat of someone else. |
+| `NOT_FOUND` | The user, session, API key, room, transcription, chat, question tree, analysis, webhook, microphone, or microphone server doesn't exist. Also for a chat of someone else, and in `ApiKeyService` for their API key. |
 | `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the question tree belongs to someone else, the question of an analysis doesn't apply anymore, or the microphone server is offline. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
@@ -463,19 +527,19 @@ Clients use `field` to show a problem next to the right input, so always set it 
 Requests that are refused, streams that end, and searches that fail return a gRPC status instead. The message can be shown to the user.
 | Status | Meaning |
 | --- | --- |
-| `Unauthenticated` | The session token is missing, wrong, or expired. Log in again. |
-| `PermissionDenied` | The user doesn't have the privileges for this |
+| `Unauthenticated` | The session token is missing, wrong, or expired, so log in again. Or the [API key](#api-keys) can't be used, or both were sent. |
+| `PermissionDenied` | The user doesn't have the privileges for this, or it can't be done with an API key |
 | `ResourceExhausted` | Too many open streams, here or on the microphone server |
 | `InvalidArgument` | The search is too long, or a UUID in `StreamAudio`, `WatchTranscription`, `WatchChat`, or `WatchAnalysis` isn't valid |
 | `NotFound` | For `StreamAudio`: the microphone server doesn't exist or was deleted, or the microphone isn't plugged in. For `WatchTranscription`, `WatchChat`, and `WatchAnalysis`: it doesn't exist, or it's a chat of someone else. |
-| `Unavailable` | The database had a problem. The session may still be valid, so try again later. For `StreamAudio`, also that the microphone server is offline, the microphone can't be used, or the client is too slow. |
+| `Unavailable` | The database had a problem. The session or API key may still be valid, so try again later. For `StreamAudio`, also that the microphone server is offline, the microphone can't be used, or the client is too slow. |
 
 Database errors, and errors from the connection to a microphone server, are only logged and never sent to the client.
 
 ## Database
 | Collection | What's in it |
 | --- | --- |
-| `users` | Users, with their sessions |
+| `users` | Users, with their sessions and [API keys](#api-keys) |
 | `rooms` | Rooms, and which microphone each one uses |
 | `transcriptions` | What was said in the rooms, see [Recording](#recording) |
 | `conversations` | Chats about the transcriptions, see [Chats](#chats) |
@@ -487,7 +551,7 @@ Database errors, and errors from the connection to a microphone server, are only
 The indexes are made when the server starts.
 
 - Enums are saved as their name, like `"DOCTOR"`, and UUIDs as binary. `src/model/registry.go` does the conversion, so use the Go types in queries, not strings.
-- Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session.
+- Never add an index that expires documents (TTL) to `users`. It would delete the whole user, not only their session or API key.
 
 ### The account of the server
 The server has its own MongoDB account, which only has the `readWrite` role on the database in `MONGO_DB`. That way, a leaked password can't be used to touch anything else. In development, the healthcheck in `local-dev/docker-compose.yaml` makes it. Everywhere else, make it once as root:
@@ -521,7 +585,7 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | `MONGO_USERNAME`, `MONGO_PASSWORD` | See `db.env` | [Account](#the-account-of-the-server) for MongoDB |
 | `FIRST_ADMIN_USERNAME`, `FIRST_ADMIN_PASSWORD` | admin, password | [Made when the server starts](#making-the-first-admin) if there are no admins |
 | `MONGO_PING_TIMEOUT_SECONDS` | 10 | How long to wait for MongoDB when starting |
-| `SERVER_PASSWORD_COST` | 10 | bcrypt cost, 4 to 31. Each step takes twice as long. |
+| `SERVER_PASSWORD_COST` | 10 | bcrypt cost of passwords and API keys, 4 to 31. Each step takes twice as long. |
 | `USERNAME_MIN_LEN`, `USERNAME_MAX_LEN` | 3, 32 | Length of usernames |
 | `FIRSTNAME_MIN_LEN`, `FIRSTNAME_MAX_LEN` | 1, 32 | Length of first names |
 | `LASTNAME_MIN_LEN`, `LASTNAME_MAX_LEN` | 1, 32 | Length of last names |
@@ -541,6 +605,10 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | `MAX_PASSWORD_ATTEMPTS` | 5 | Wrong passwords in a row before a user is locked out |
 | `SESSION_TOKEN_LEN` | 32 | Length of session tokens, at least 21 so they can't be guessed |
 | `SESSION_LENGTH_SECONDS` | 604800 | How long a session lasts, 7 days |
+| `MAX_API_KEYS` | 5 | Max number of [API keys](#api-keys) per user, at most 100. Paused and expired ones count too. |
+| `API_KEY_LEN` | 32 | Length of the secret part of API keys, at least 22 so they can't be guessed. bcrypt can't do more than 72. |
+| `API_KEY_NAME_MIN_LEN`, `API_KEY_NAME_MAX_LEN` | 1, 64 | Length of the names of API keys, at most 1000 |
+| `API_KEY_DESCRIPTION_MAX_LEN` | 500 | Longest description of an API key, in characters. At most 1000. |
 | `WATCH_SESSIONS_POLLING_PERIOD_S` | 1 | How often `WatchSessions` removes expired sessions |
 | `MAX_OPEN_STREAMS` | 500 | Max number of open streams, from all users together. At most 10,000, and MongoDB has to allow 100 more connections than this. |
 
@@ -562,7 +630,7 @@ This makes one file that doesn't need anything else: `dist/transcription-server`
 It gets its settings from environment variables, like in development. See [Deploying](#deploying) before using it.
 
 ## Deploying
-The server doesn't encrypt anything. Without TLS, anyone on the network can read passwords and session tokens. **Don't use it outside of development until all of these are true:**
+The server doesn't encrypt anything. Without TLS, anyone on the network can read passwords, session tokens, and API keys. **Don't use it outside of development until all of these are true:**
 - [ ] A proxy that supports gRPC, like [Caddy](#caddy) or nginx, is in front of the server and does the TLS.
 - [ ] Clients connect to the proxy with `https://`. The app only uses TLS if the host starts with that.
 - [ ] The server can't be reached without the proxy. If they are on the same computer, set `SERVER_GRPC_IP` and `SERVER_HTTP_IP` to `127.0.0.1`. Otherwise, the network between them has to be private and trusted.
@@ -589,9 +657,9 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./...
 ```
-The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, listening, and API key tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
-`TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
+`TestMethodPrivileges` has a list of every request, who can use it, and if that works with an API key. It fails if a request is missing, so a new one can't be left open by accident.
 
 The tests for listening use a fake microphone server, and one of them goes through the interceptors and a real connection. Use `go test -race` after changing something there.
 
@@ -602,11 +670,11 @@ There are no tests for the rest of logging in or most of the handlers yet.
 2. Add the query to `src/repository`, the logic to `src/service`, and the handler to `src/grpc`.
 3. If a problem can be about a new field, add it to `Field` in `util/problem.proto`. See [Fields](#fields).
 4. If it's a new service, register it in `main.go`.
-5. Decide who can use it, and add it to `wantPrivileges` in `src/grpc/permissions_test.go`.
+5. Decide who can use it, and if an API key can too. Add it to `wantAccess` in `src/grpc/permissions_test.go`.
 6. Add a request to `local-dev/bruno`, and describe it in its docs.
 7. Update the table in [Requests](#requests).
 
-Requests need a session unless you add them to `isPublic`. Everyone who is logged in can use them, unless you add them to `requirements` or they are in `UserAdmin`, `WebhookAdmin`, or `MicrophoneAdmin`. See [Permissions](#permissions).
+Requests need a session or API key unless you add them to `isPublic`. Every user can use them with both, unless you add them to `requirements` or their whole service is already in it, like `Auth` and `UserAdmin`. See [Permissions](#permissions).
 
 `local-dev` is its own repo, so commit and push the changes there too.
 
@@ -619,6 +687,8 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The user code can't be changed after registering, except in the database.
 - Transcriptions, chats, and analyses can't be deleted, except in the database.
 - If the server stops while it's waiting for the last text of a recording, that text is lost.
+- Someone who has the API key of an admin can't add a user or change a password with it, but they can change the privileges of a user who already exists.
+- When an API key was last used is only in the logs.
 - Webhooks only remember their last call, and there is no limit on how often they can be called.
 - Admins can read every chat, and users aren't told when they do.
 - A chat always sends everything to the LLM. If the transcription is too long for the model, there can't be a chat about it.

@@ -196,7 +196,7 @@ func TestWatchTranscription(t *testing.T) {
 	}
 
 	rooms := make(chan *genroom.WatchRoomsResponse, 100)
-	go SvcWatchRooms(ctx, db, listener, "token", func(response *genroom.WatchRoomsResponse) error { rooms <- response; return nil })
+	go SvcWatchRooms(ctx, db, listener, withToken, func(response *genroom.WatchRoomsResponse) error { rooms <- response; return nil })
 	roomIs := func(state gentranscription.RecordingState) {
 		t.Helper()
 		for {
@@ -214,7 +214,7 @@ func TestWatchTranscription(t *testing.T) {
 
 	var text []string
 	drafts, sent := 0, 0
-	err := SvcWatchTranscription(ctx, db, recorder, listener, "token", &gentranscription.WatchTranscriptionRequest{TranscriptionUuid: added.UUID.String()}, func(response *gentranscription.WatchTranscriptionResponse) error {
+	err := SvcWatchTranscription(ctx, db, recorder, listener, withToken, &gentranscription.WatchTranscriptionRequest{TranscriptionUuid: added.UUID.String()}, func(response *gentranscription.WatchTranscriptionResponse) error {
 		if sent++; sent == 1 && len(response.NewChunks) != 2 {
 			t.Errorf("the first response has %d chunks, want all of them", len(response.NewChunks))
 		}
@@ -245,7 +245,7 @@ func TestWatchTranscription(t *testing.T) {
 
 	staff := addListener(t, db, time.Minute)
 	watch := func(id string) error {
-		return SvcWatchTranscription(ctx, db, recorder, staff, "token", &gentranscription.WatchTranscriptionRequest{TranscriptionUuid: id},
+		return SvcWatchTranscription(ctx, db, recorder, staff, withToken, &gentranscription.WatchTranscriptionRequest{TranscriptionUuid: id},
 			func(*gentranscription.WatchTranscriptionResponse) error { return status.Error(codes.Canceled, "") })
 	}
 	for id, want := range map[string]codes.Code{"x": codes.InvalidArgument, uuid.NewString(): codes.NotFound, added.UUID.String(): codes.Canceled} {

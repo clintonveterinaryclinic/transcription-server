@@ -234,19 +234,19 @@ func SvcGetAnalyses(ctx context.Context, db *mongo.Database, req *genanalysis.Ge
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - req: Request from the client
 //   - send: Sends a response to the client
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcWatchAnalysis(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, req *genanalysis.WatchAnalysisRequest, send func(*genanalysis.WatchAnalysisResponse) error) error {
+func SvcWatchAnalysis(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, req *genanalysis.WatchAnalysisRequest, send func(*genanalysis.WatchAnalysisResponse) error) error {
 	analysisUUID, problem := parseUUID(genutil.Field_ANALYSIS_UUID, req.GetAnalysisUuid())
 	if problem != nil {
 		return status.Error(codes.InvalidArgument, "The UUID of the analysis isn't valid")
 	}
-	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(ctx context.Context, current *user.DBUser) (*genanalysis.WatchAnalysisResponse, error) {
+	return watchWhileLoggedIn(ctx, db, dbUser, credential, send, func(ctx context.Context, current *user.DBUser) (*genanalysis.WatchAnalysisResponse, error) {
 		if !current.HasPrivileges(genuser.Privileges_STAFF) {
 			return nil, status.Error(codes.PermissionDenied, "Only staff, doctors, and admins can do this")
 		}

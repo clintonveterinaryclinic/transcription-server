@@ -118,5 +118,5 @@ func (s *Server) WatchChat(req *genchat.WatchChatRequest, stream grpc.ServerStre
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchChat(stream.Context(), db, s.Tools.Answerer, info.User, info.HashedSessionToken, req, stream.Send)
+	return service.SvcWatchChat(stream.Context(), db, s.Tools.Answerer, info.User, info.Credential, req, stream.Send)
 }

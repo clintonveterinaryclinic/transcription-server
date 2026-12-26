@@ -22,7 +22,7 @@ import (
 )
 
 // Why a stream was stopped, see watchWhileLoggedIn
-var errSessionExpired = errors.New("session expired")
+var errCredentialExpired = errors.New("session or API key expired")
 
 // SvcWatchSessions sends the sessions of the user who made the request, and sends
 // them again every time they change. Removes the expired ones from the database
@@ -33,18 +33,18 @@ var errSessionExpired = errors.New("session expired")
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - send: Sends a response to the client
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcWatchSessions(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(*genauth.GetSessionsResponse) error) error {
+func SvcWatchSessions(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, send func(*genauth.GetSessionsResponse) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go clearExpiredSessionsUntilDone(ctx, db, dbUser.UUID)
 
-	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(_ context.Context, current *user.DBUser) (*genauth.GetSessionsResponse, error) {
+	return watchWhileLoggedIn(ctx, db, dbUser, credential, send, func(_ context.Context, current *user.DBUser) (*genauth.GetSessionsResponse, error) {
 		return makeSessionsResponse(current.Sessions), nil
 	})
 }
@@ -91,28 +91,28 @@ func makeSessionsResponse(sessions []user.Session) *genauth.GetSessionsResponse 
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - send: Sends a response to the client
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcWatchMyDetails(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(*genuser.WatchMyDetailsResponse) error) error {
-	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(_ context.Context, current *user.DBUser) (*genuser.WatchMyDetailsResponse, error) {
+func SvcWatchMyDetails(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, send func(*genuser.WatchMyDetailsResponse) error) error {
+	return watchWhileLoggedIn(ctx, db, dbUser, credential, send, func(_ context.Context, current *user.DBUser) (*genuser.WatchMyDetailsResponse, error) {
 		return &genuser.WatchMyDetailsResponse{Details: current.ToProto(), LlmContext: current.LLMContext}, nil
 	})
 }
 
 // watchWhileLoggedIn sends a response, and sends it again every time it changes.
-// The interceptor only checks the session when a stream starts, so this ends the
-// stream as soon as the session does.
+// The interceptor only checks the session or API key when a stream starts, so this ends
+// the stream as soon as it can't be used anymore.
 //
 // # Parameters
 //
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - send: Sends a response to the client
 //   - makeResponse: Makes the response, and gets the user as they are now. An error ends the stream, so it has to be safe to send to the client.
 //   - others: The collections the response is made from, if it's not only the user
@@ -120,19 +120,21 @@ func SvcWatchMyDetails(ctx context.Context, db *mongo.Database, dbUser *user.DBU
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(T) error, makeResponse func(context.Context, *user.DBUser) (T, error), others ...string) error {
+func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, send func(T) error, makeResponse func(context.Context, *user.DBUser) (T, error), others ...string) error {
 	notLoggedIn := status.Error(codes.Unauthenticated, "Not logged in")
 
-	session := dbUser.FindSession(hashedSessionToken)
-	if session == nil {
+	valid, expiration := dbUser.CheckCredential(credential)
+	if !valid {
 		return notLoggedIn
 	}
 
-	// Nothing changes in the database when a session expires, so use a timer
+	// Nothing changes in the database when a session or API key expires, so use a timer
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	timer := time.AfterFunc(time.Until(time.Unix(session.Expiration, 0)), func() { cancel(errSessionExpired) })
-	defer timer.Stop()
+	if expiration != nil {
+		timer := time.AfterFunc(time.Until(time.Unix(*expiration, 0)), func() { cancel(errCredentialExpired) })
+		defer timer.Stop()
+	}
 
 	var last T
 	sent := false
@@ -141,11 +143,12 @@ func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database
 			return status.Error(codes.Unavailable, problem.GetMessage())
 		}
 
-		// They could have been logged out, disabled, or deleted
+		// They could have been logged out, disabled, or deleted, or the API key paused or
+		// deleted
 		if current == nil || current.State != genuser.State_ACTIVE {
 			return notLoggedIn
 		}
-		if session := current.FindSession(hashedSessionToken); session == nil || session.IsExpired() {
+		if valid, _ := current.CheckCredential(credential); !valid {
 			return notLoggedIn
 		}
 
@@ -167,7 +170,7 @@ func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database
 		last, sent = response, true
 	}
 
-	if errors.Is(context.Cause(ctx), errSessionExpired) {
+	if errors.Is(context.Cause(ctx), errCredentialExpired) {
 		return notLoggedIn
 	}
 	// The client is gone
@@ -182,7 +185,7 @@ func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - collection: What it's in
 //   - find: Gets it as it is now, without its text. Also checks that the user can still see it. An error ends the stream, so it has to be safe to send to the client.
 //   - sendNew: Sends it, and the text after what was already sent. Gets how many chunks that is. Returns how many it sent, and what is closed when there is a new draft. Never called more than once at a time.
@@ -190,7 +193,7 @@ func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func watchText[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken, collection string, find func(context.Context, *user.DBUser) (T, error), sendNew func(ctx context.Context, current T, sent int) (int, <-chan struct{}, error)) error {
+func watchText[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, collection string, find func(context.Context, *user.DBUser) (T, error), sendNew func(ctx context.Context, current T, sent int) (int, <-chan struct{}, error)) error {
 	// Whatever ends first stops the rest, and is the reason the client gets
 	watchCtx, stop := context.WithCancelCause(ctx)
 	var sending sync.WaitGroup
@@ -218,7 +221,7 @@ func watchText[T proto.Message](ctx context.Context, db *mongo.Database, dbUser 
 	}
 
 	started := false
-	stop(watchWhileLoggedIn(watchCtx, db, dbUser, hashedSessionToken, func(current T) error {
+	stop(watchWhileLoggedIn(watchCtx, db, dbUser, credential, func(current T) error {
 		select {
 		case <-states:
 		default:

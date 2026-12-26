@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc"
 
 	genanalysis "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/analysis/v1"
+	genapikey "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/apikey/v1"
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
 	genchat "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/chat/v1"
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
@@ -39,6 +40,8 @@ import (
 	genwebhook "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/webhook/v1"
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
 	grpcanalysis "github.com/clintonveterinaryclinic/transcription-server/src/grpc/analysis"
+	grpcapikey "github.com/clintonveterinaryclinic/transcription-server/src/grpc/apikey"
+	grpcapikeyadmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/apikeyadmin"
 	grpcauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/auth"
 	grpcchat "github.com/clintonveterinaryclinic/transcription-server/src/grpc/chat"
 	grpcmicrophoneadmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/microphoneadmin"
@@ -123,6 +126,8 @@ func registerServices(server *grpc.Server, tools *grpcimpl.Tools) {
 	gentree.RegisterTreeServiceServer(server, &grpctree.Server{Tools: tools})
 	genanalysis.RegisterAnalysisServiceServer(server, &grpcanalysis.Server{Tools: tools})
 	genwebhook.RegisterWebhookAdminServer(server, &grpcwebhookadmin.Server{Tools: tools})
+	genapikey.RegisterApiKeyServiceServer(server, &grpcapikey.Server{Tools: tools})
+	genapikey.RegisterApiKeyAdminServer(server, &grpcapikeyadmin.Server{Tools: tools})
 	genutil.RegisterVersionServer(server, &grpcversion.Server{})
 }
 

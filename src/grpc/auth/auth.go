@@ -34,7 +34,7 @@ func (s *Server) WatchSessions(req *genauth.GetSessionsRequest, stream grpc.Serv
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchSessions(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
+	return service.SvcWatchSessions(stream.Context(), db, info.User, info.Credential, stream.Send)
 }
 
 // GetThisSession gets details about this session
@@ -52,7 +52,7 @@ func (s *Server) GetThisSession(ctx context.Context, req *genauth.GetThisSession
 	log.Debug("Received GetThisSession request")
 
 	info := grpcimpl.GetAuthInfo(ctx)
-	response := service.SvcGetThisSession(info.User, info.HashedSessionToken)
+	response := service.SvcGetThisSession(info.User, info.Credential.HashedSessionToken)
 	if response == nil {
 		// Shouldn't happen, the interceptor found the user by this session
 		log.Error("User %s doesn't have the session they made a request with", info.User.UUID)
@@ -77,7 +77,7 @@ func (s *Server) LogoutHere(ctx context.Context, req *genauth.LogoutHereRequest)
 
 	info := grpcimpl.GetAuthInfo(ctx)
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
-	return service.SvcLogoutHere(ctx, db, info.User.UUID, info.HashedSessionToken), nil
+	return service.SvcLogoutHere(ctx, db, info.User.UUID, info.Credential.HashedSessionToken), nil
 }
 
 // LogoutSomewhere logs out of a specific session

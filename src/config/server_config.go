@@ -99,6 +99,16 @@ type ServerConfig struct {
 	// How long a session lasts after logging in
 	SessionLengthSeconds int64 `env:"SESSION_LENGTH_SECONDS,required"`
 
+	// Max number of API keys a user can have at once, also counting paused and expired ones
+	MaxAPIKeys int `env:"MAX_API_KEYS,required"`
+
+	// Length of the secret part of API keys in characters, see util.MakeRandomAlphanumeric
+	APIKeyLen int `env:"API_KEY_LEN,required"`
+
+	APIKeyNameMinLen        int `env:"API_KEY_NAME_MIN_LEN,required"`
+	APIKeyNameMaxLen        int `env:"API_KEY_NAME_MAX_LEN,required"`
+	APIKeyDescriptionMaxLen int `env:"API_KEY_DESCRIPTION_MAX_LEN,required"`
+
 	// How often WatchSessions removes the expired sessions of the user
 	WatchSessionsPollingPeriodS int `env:"WATCH_SESSIONS_POLLING_PERIOD_S,required"`
 
@@ -151,6 +161,16 @@ const minSessionTokenLen = 21
 
 // Clients send the token with every request, so keep it small
 const maxSessionTokenLen = 1024
+
+// Shortest secret of an API key that can't be guessed, 128 bits with the characters of
+// util.MakeRandomAlphanumeric
+const minAPIKeyLen = 22
+
+// They are saved inside of their user, who is read for every request
+const maxAPIKeys = 100
+
+// Characters. See maxAPIKeys.
+const maxAPIKeyText = 1000
 
 // Every stream needs a connection to MongoDB, and the driver reserves memory for all
 // of them when it starts
@@ -224,6 +244,10 @@ func (c *ServerConfig) getProblems() []string {
 	check("MAX_PASSWORD_ATTEMPTS", int64(c.MaxPasswordAttempts), 1, unlimited)
 	check("SESSION_TOKEN_LEN", int64(c.SessionTokenLen), minSessionTokenLen, maxSessionTokenLen)
 	check("SESSION_LENGTH_SECONDS", c.SessionLengthSeconds, 1, maxSeconds)
+	check("MAX_API_KEYS", int64(c.MaxAPIKeys), 1, maxAPIKeys)
+	check("API_KEY_LEN", int64(c.APIKeyLen), minAPIKeyLen, 72) // bcrypt can't do more
+	checkLen("API_KEY_NAME", c.APIKeyNameMinLen, c.APIKeyNameMaxLen, maxAPIKeyText)
+	check("API_KEY_DESCRIPTION_MAX_LEN", int64(c.APIKeyDescriptionMaxLen), 1, maxAPIKeyText)
 	check("WATCH_SESSIONS_POLLING_PERIOD_S", int64(c.WatchSessionsPollingPeriodS), 1, maxSeconds)
 	check("MAX_RECORDINGS", int64(c.MaxRecordings), 1, maxRecordings)
 	check("MAX_OPEN_STREAMS", int64(c.MaxOpenStreams), 1, maxOpenStreams)

@@ -12,6 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	genanalysis "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/analysis/v1"
+	genapikey "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/apikey/v1"
+	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
 	genchat "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/chat/v1"
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
@@ -28,6 +30,19 @@ const BackendPackages = "cvc.transcription.backend."
 // Which methods need more than being logged in. If a method is in more than one,
 // it needs all of them.
 var requirements = []Requirement{
+	RequireSession(allOf(genauth.Auth_ServiceDesc)),
+	RequireSession(
+		genapikey.ApiKeyService_CreateApiKey_FullMethodName,
+		genapikey.ApiKeyService_ResumeApiKey_FullMethodName,
+		genapikey.ApiKeyAdmin_ResumeApiKey_FullMethodName,
+	),
+	// Otherwise the API key of an admin could be used to log in, and then to make more
+	RequireSession(
+		genuser.UserAdmin_RegisterUser_FullMethodName,
+		genuser.UserAdmin_ChangeUserPassword_FullMethodName,
+	),
+	RequireAPIKey(genapikey.ApiKeyService_GetThisApiKeyDetails_FullMethodName),
+	RequireAtLeastAdmin(allOf(genapikey.ApiKeyAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genwebhook.WebhookAdmin_ServiceDesc)),
@@ -65,7 +80,7 @@ var requirements = []Requirement{
 //
 //   - []grpc.UnaryServerInterceptor:
 func UnaryInterceptors(db *mongo.Database) []grpc.UnaryServerInterceptor {
-	// First, the others need the user from the session
+	// First, the others need the user from the session or API key
 	interceptors := []grpc.UnaryServerInterceptor{UnaryAuthInterceptor(db)}
 	for _, requirement := range requirements {
 		interceptors = append(interceptors, requirement.Unary())
@@ -84,7 +99,7 @@ func UnaryInterceptors(db *mongo.Database) []grpc.UnaryServerInterceptor {
 //
 //   - []grpc.StreamServerInterceptor:
 func StreamInterceptors(db *mongo.Database, maxOpen int) []grpc.StreamServerInterceptor {
-	// First, the others need the user from the session
+	// First, the others need the user from the session or API key
 	interceptors := []grpc.StreamServerInterceptor{StreamAuthInterceptor(db)}
 	for _, requirement := range requirements {
 		interceptors = append(interceptors, requirement.Stream())
@@ -92,23 +107,62 @@ func StreamInterceptors(db *mongo.Database, maxOpen int) []grpc.StreamServerInte
 	return append(interceptors, StreamLimitInterceptor(maxOpen))
 }
 
-// Requirement is the privileges a user needs for some methods. Use its
-// interceptors after the ones that check the session.
+// Requirement is what a request needs for some methods: the privileges of its user, or if
+// it's made with a session or an API key. Use its interceptors after the ones that check
+// the session or API key.
 //
 // RequireAtLeast follows the order of the privileges, so higher ones are allowed
 // too. That's what most methods need. The ones without it only allow exactly
 // those privileges, so RequireDoctor refuses admins.
 type Requirement struct {
-	privileges genuser.Privileges
+	allowed func(*AuthInfo) bool
 
-	// If users with higher privileges are also allowed
-	orHigher bool
-
-	// Sent to users who don't have them
+	// Sent if it isn't allowed
 	message string
 
 	// Full names, or a prefix that ends with / for a whole service
 	methods []string
+}
+
+// hasAtLeast allows users with these privileges or higher ones
+func hasAtLeast(privileges genuser.Privileges) func(*AuthInfo) bool {
+	// Also checks that they are active, and have any at all
+	return func(info *AuthInfo) bool { return info.User.HasPrivileges(privileges) }
+}
+
+// hasExactly allows users with these privileges, not with higher ones
+func hasExactly(privileges genuser.Privileges) func(*AuthInfo) bool {
+	return func(info *AuthInfo) bool {
+		return info.User.HasPrivileges(privileges) && *info.User.Privileges == privileges
+	}
+}
+
+// RequireSession makes methods only available to someone who is logged in, not to API keys.
+// Needed for everything that uses the session, and for what would let an API key keep
+// itself working.
+//
+// # Parameters
+//
+//   - methods: See RequireStaff
+//
+// # Returns
+//
+//   - Requirement:
+func RequireSession(methods ...string) Requirement {
+	return Requirement{allowed: func(info *AuthInfo) bool { return info.Credential.IsSession() }, message: "API keys can't do this. Log in first.", methods: methods}
+}
+
+// RequireAPIKey makes methods only available to API keys, not to someone who is logged in.
+//
+// # Parameters
+//
+//   - methods: See RequireStaff
+//
+// # Returns
+//
+//   - Requirement:
+func RequireAPIKey(methods ...string) Requirement {
+	return Requirement{allowed: func(info *AuthInfo) bool { return info.Credential.IsAPIKey() }, message: "Only API keys can do this", methods: methods}
 }
 
 // RequireStaff makes methods only available to STAFF, not to anyone higher.
@@ -121,7 +175,7 @@ type Requirement struct {
 //
 //   - Requirement:
 func RequireStaff(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_STAFF, orHigher: false, message: "Only staff can do this", methods: methods}
+	return Requirement{allowed: hasExactly(genuser.Privileges_STAFF), message: "Only staff can do this", methods: methods}
 }
 
 // RequireDoctor makes methods only available to DOCTOR, not to anyone higher.
@@ -134,7 +188,7 @@ func RequireStaff(methods ...string) Requirement {
 //
 //   - Requirement:
 func RequireDoctor(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_DOCTOR, orHigher: false, message: "Only doctors can do this", methods: methods}
+	return Requirement{allowed: hasExactly(genuser.Privileges_DOCTOR), message: "Only doctors can do this", methods: methods}
 }
 
 // RequireAdmin makes methods only available to ADMIN.
@@ -147,7 +201,7 @@ func RequireDoctor(methods ...string) Requirement {
 //
 //   - Requirement:
 func RequireAdmin(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_ADMIN, orHigher: false, message: "Only admins can do this", methods: methods}
+	return Requirement{allowed: hasExactly(genuser.Privileges_ADMIN), message: "Only admins can do this", methods: methods}
 }
 
 // RequireAtLeastGuest makes methods available to GUEST, STAFF, DOCTOR, and ADMIN.
@@ -160,7 +214,7 @@ func RequireAdmin(methods ...string) Requirement {
 //
 //   - Requirement:
 func RequireAtLeastGuest(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_GUEST, orHigher: true, message: "Only guests, staff, doctors, and admins can do this", methods: methods}
+	return Requirement{allowed: hasAtLeast(genuser.Privileges_GUEST), message: "Only guests, staff, doctors, and admins can do this", methods: methods}
 }
 
 // RequireAtLeastStaff makes methods available to STAFF, DOCTOR, and ADMIN.
@@ -173,7 +227,7 @@ func RequireAtLeastGuest(methods ...string) Requirement {
 //
 //   - Requirement:
 func RequireAtLeastStaff(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_STAFF, orHigher: true, message: "Only staff, doctors, and admins can do this", methods: methods}
+	return Requirement{allowed: hasAtLeast(genuser.Privileges_STAFF), message: "Only staff, doctors, and admins can do this", methods: methods}
 }
 
 // RequireAtLeastDoctor makes methods available to DOCTOR and ADMIN.
@@ -186,7 +240,7 @@ func RequireAtLeastStaff(methods ...string) Requirement {
 //
 //   - Requirement:
 func RequireAtLeastDoctor(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_DOCTOR, orHigher: true, message: "Only doctors and admins can do this", methods: methods}
+	return Requirement{allowed: hasAtLeast(genuser.Privileges_DOCTOR), message: "Only doctors and admins can do this", methods: methods}
 }
 
 // RequireAtLeastAdmin makes methods available to ADMIN. The same as RequireAdmin,
@@ -200,7 +254,7 @@ func RequireAtLeastDoctor(methods ...string) Requirement {
 //
 //   - Requirement:
 func RequireAtLeastAdmin(methods ...string) Requirement {
-	return Requirement{privileges: genuser.Privileges_ADMIN, orHigher: true, message: "Only admins can do this", methods: methods}
+	return Requirement{allowed: hasAtLeast(genuser.Privileges_ADMIN), message: "Only admins can do this", methods: methods}
 }
 
 // allOf is every method of a service, including the ones that are added later
@@ -229,7 +283,7 @@ func (r Requirement) Stream() grpc.StreamServerInterceptor {
 	}
 }
 
-// check is if the user who made a request can call this method.
+// check is if a request can call this method.
 //
 // # Parameters
 //
@@ -250,9 +304,8 @@ func (r Requirement) check(ctx context.Context, fullMethod string) error {
 	if info == nil {
 		return status.Error(codes.Unauthenticated, "Not logged in")
 	}
-	// HasPrivileges also checks that they are active, and have any at all
-	if !info.User.HasPrivileges(r.privileges) || !r.orHigher && *info.User.Privileges != r.privileges {
-		log.Warn("User %s isn't allowed to call %s", info.User.Username, fullMethod)
+	if !r.allowed(info) {
+		log.Warn("User %s isn't allowed to call %s", info.describe(), fullMethod)
 		return status.Error(codes.PermissionDenied, r.message)
 	}
 	return nil

@@ -742,6 +742,49 @@ func TestWatchUser(t *testing.T) {
 	}
 }
 
+// TestWatchUserOthers checks watching a user together with all users and another
+// collection. A change to someone else isn't a change to the user, and dropping a
+// collection isn't about any document.
+//
+// # Parameters
+//
+//   - t:
+func TestWatchUserOthers(t *testing.T) {
+	db := mongotest.NewDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	want, other := newUser("neo", genuser.State_ACTIVE), newUser("trinity", genuser.State_ACTIVE)
+	register(t, db, want)
+	register(t, db, other)
+	if _, err := db.Collection("others").InsertOne(ctx, bson.M{"_id": 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	step := 0
+	for got, problem := range WatchUser(ctx, db, want.UUID, user.Collection, "others") {
+		step++
+		if step > 3 {
+			break
+		}
+		checkUser(t, got, problem, want)
+		switch step {
+		case 1:
+			if _, problem := UpdateUserPrivileges(ctx, db, other.UUID, genuser.Privileges_STAFF); problem != nil {
+				t.Fatal(problem)
+			}
+		case 2:
+			if err := db.Collection("others").Drop(ctx); err != nil {
+				t.Fatal(err)
+			}
+		case 3:
+			cancel()
+		}
+	}
+	if step != 3 {
+		t.Errorf("stopped after %d steps, want 3", step)
+	}
+}
+
 // TestDatabaseErrors checks that every function returns a SERVER_ERROR when the
 // database fails, using a canceled context to make it fail
 //
@@ -768,7 +811,18 @@ func TestDatabaseErrors(t *testing.T) {
 	_, updatedPrivileges := UpdateUserPrivileges(ctx, db, uuid.New(), genuser.Privileges_STAFF)
 	_, removedByToken := RemoveSessionByHashedToken(ctx, db, uuid.New(), "token")
 	_, removedByUUID := RemoveSessionByUUID(ctx, db, uuid.New(), uuid.New())
+	_, byAPIKey := FindUserByAPIKey(ctx, db, uuid.New())
+	_, withAPIKeys := GetUsersWithAPIKeys(ctx, db)
+	_, apiKeyState := SetAPIKeyState(ctx, db, nil, uuid.New(), apiKeyPaused)
+	_, deletedAPIKey := DeleteAPIKey(ctx, db, nil, uuid.New())
 	problems := map[string]*genutil.Problem{
+		"AddAPIKey":                      AddAPIKey(ctx, db, uuid.New(), newAPIKey("Button")),
+		"FindUserByAPIKey":               byAPIKey,
+		"GetUsersWithAPIKeys":            withAPIKeys,
+		"SetAPIKeyState":                 apiKeyState,
+		"PauseAllAPIKeys":                PauseAllAPIKeys(ctx, db, nil),
+		"DeleteAPIKey":                   deletedAPIKey,
+		"DeleteAllAPIKeys":               DeleteAllAPIKeys(ctx, db, nil),
 		"FindUserByUUID":                 byUUID,
 		"FindByUsername":                 byUsername,
 		"FindByUserCode":                 byUserCode,

@@ -115,7 +115,7 @@ func TestTrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := 0
-	err := SvcWatchTrees(ctx, db, owner, "token", func(response *gentree.WatchTreesResponse) error {
+	err := SvcWatchTrees(ctx, db, owner, withToken, func(response *gentree.WatchTreesResponse) error {
 		if sent++; sent == 1 {
 			if len(response.Trees) != 2 || response.Trees[0].Name != "Exam 2" || response.Trees[1].QuestionCount != 5 || response.Trees[1].Questions != nil {
 				t.Errorf("got %v", response.Trees)

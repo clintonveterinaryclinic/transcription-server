@@ -140,5 +140,5 @@ func (s *Server) WatchAnalysis(req *genanalysis.WatchAnalysisRequest, stream grp
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchAnalysis(stream.Context(), db, info.User, info.HashedSessionToken, req, stream.Send)
+	return service.SvcWatchAnalysis(stream.Context(), db, info.User, info.Credential, req, stream.Send)
 }

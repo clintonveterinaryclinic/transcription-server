@@ -82,6 +82,9 @@ type DBUser struct {
 
 	// Sessions associated with the user
 	Sessions []Session `bson:"sessions"`
+
+	// API keys of the user, the oldest is first. Users from before API keys don't have it.
+	APIKeys []APIKey `bson:"api_keys,omitempty"`
 }
 
 // NormalizeUsername is the form usernames are stored and looked up in, so Neo
@@ -184,7 +187,7 @@ func (u *DBUser) HasPrivileges(minimum genuser.Privileges) bool {
 }
 
 // ToProto converts the user to what we send to clients. Leaves out the password
-// hash and the sessions. Users without privileges get NONE.
+// hash, the sessions, and the API keys. Users without privileges get NONE.
 func (u *DBUser) ToProto() *genuser.User {
 	converted := &genuser.User{
 		Uuid:       u.UUID.String(),
@@ -243,6 +246,18 @@ func ApplyIndexes(ctx context.Context, db *mongo.Database) {
 		// Index on session tokens, every authenticated request looks one up
 		{
 			Keys: bson.D{{Key: "sessions.hashed_session_token", Value: 1}},
+		},
+		// Every request with an API key looks one up by its UUID, and they are unique. Only
+		// covers users that have one, otherwise two users without one would count as
+		// duplicates. With $type instead of $exists, Mongo wouldn't use it for looking one up.
+		{
+			Keys: bson.D{{Key: "api_keys.api_key_uuid", Value: 1}},
+			Options: options.Index().SetUnique(true).SetPartialFilterExpression(
+				bson.D{{Key: "api_keys.api_key_uuid", Value: bson.D{{Key: "$exists", Value: true}}}}),
+		},
+		// Index on the hashes of API keys
+		{
+			Keys: bson.D{{Key: "api_keys.hashed_secret", Value: 1}},
 		},
 	})
 	if err != nil {

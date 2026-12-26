@@ -264,19 +264,19 @@ func SvcGetChats(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, r
 //   - db: DB Client
 //   - answers: Has the answer that is being written
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - req: Request from the client
 //   - send: Sends a response to the client
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcWatchChat(ctx context.Context, db *mongo.Database, answers *answerer.Answerer, dbUser *user.DBUser, hashedSessionToken string, req *genchat.WatchChatRequest, send func(*genchat.WatchChatResponse) error) error {
+func SvcWatchChat(ctx context.Context, db *mongo.Database, answers *answerer.Answerer, dbUser *user.DBUser, credential user.Credential, req *genchat.WatchChatRequest, send func(*genchat.WatchChatResponse) error) error {
 	chatUUID, problem := parseUUID(genutil.Field_CHAT_UUID, req.GetChatUuid())
 	if problem != nil {
 		return status.Error(codes.InvalidArgument, "The UUID of the chat isn't valid")
 	}
-	return watchText(ctx, db, dbUser, hashedSessionToken, chat.Collection, func(ctx context.Context, current *user.DBUser) (*genchat.Chat, error) {
+	return watchText(ctx, db, dbUser, credential, chat.Collection, func(ctx context.Context, current *user.DBUser) (*genchat.Chat, error) {
 		if !current.HasPrivileges(genuser.Privileges_STAFF) {
 			return nil, status.Error(codes.PermissionDenied, "Only staff, doctors, and admins can do this")
 		}

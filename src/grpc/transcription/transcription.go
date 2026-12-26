@@ -147,5 +147,5 @@ func (s *Server) WatchTranscription(req *gentranscription.WatchTranscriptionRequ
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchTranscription(stream.Context(), db, s.Tools.Recorder, info.User, info.HashedSessionToken, req, stream.Send)
+	return service.SvcWatchTranscription(stream.Context(), db, s.Tools.Recorder, info.User, info.Credential, req, stream.Send)
 }

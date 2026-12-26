@@ -72,7 +72,7 @@ func TestChats(t *testing.T) {
 		t.Fatal(problems)
 	}
 	owner = change(owner, bson.M{})
-	SvcWatchMyDetails(ctx, db, owner, "token", func(response *genuser.WatchMyDetailsResponse) error {
+	SvcWatchMyDetails(ctx, db, owner, withToken, func(response *genuser.WatchMyDetailsResponse) error {
 		if response.LlmContext != "I like short notes" {
 			t.Errorf("the LLM context is %q", response.LlmContext)
 		}
@@ -117,7 +117,7 @@ func TestChats(t *testing.T) {
 	chatUUID := started.UUID.String()
 
 	watch := func(watcher *user.DBUser, id string, receive func(*genchat.WatchChatResponse) error) error {
-		return SvcWatchChat(ctx, db, answers, watcher, "token", &genchat.WatchChatRequest{ChatUuid: id}, receive)
+		return SvcWatchChat(ctx, db, answers, watcher, withToken, &genchat.WatchChatRequest{ChatUuid: id}, receive)
 	}
 	cancelled := status.Error(codes.Canceled, "")
 	var text []string

@@ -9,6 +9,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// withToken is what requests are made with in most tests, by a user who is logged in with
+// the session token "token"
+var withToken = user.Credential{HashedSessionToken: "token"}
+
 // TestMakeSessionsResponse checks the order of the sessions, and that expired ones
 // are left out
 //

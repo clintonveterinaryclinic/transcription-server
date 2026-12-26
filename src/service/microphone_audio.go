@@ -30,23 +30,23 @@ const maxWaitingChunks = 10
 var slowClientTimeout = 30 * time.Second
 
 // SvcStreamAudio lets an admin listen to a microphone. The microphone server only
-// streams while this is running. Ends the stream when the session ends, the user is no
-// longer an admin, or the microphone server is deleted or gets another URL. Blocks
-// until the stream ends.
+// streams while this is running. Ends the stream when the session or API key ends, the
+// user is no longer an admin, or the microphone server is deleted or gets another URL.
+// Blocks until the stream ends.
 //
 // # Parameters
 //
 //   - ctx: Context of the stream
 //   - db: DB Client
 //   - dbUser: The user who made the request
-//   - hashedSessionToken: Hash of the session token the request was made with
+//   - credential: What the request was made with
 //   - req: Request from the client
 //   - send: Sends a response to the client. Can still be busy after this returns if the client is slow, gRPC stops it when the stream ends.
 //
 // # Returns
 //
 //   - error: Why the stream ended, safe to send to the client. Never nil.
-func SvcStreamAudio(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, req *genmicrophone.StreamAudioRequest, send func(*genmicrophone.StreamAudioResponse) error) error {
+func SvcStreamAudio(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, req *genmicrophone.StreamAudioRequest, send func(*genmicrophone.StreamAudioResponse) error) error {
 	serverUUID, problem := parseUUID(genutil.Field_MICROPHONE_SERVER_UUID, req.GetMicrophoneServerUuid())
 	if problem != nil {
 		return status.Error(codes.InvalidArgument, "The UUID of the microphone server isn't valid")
@@ -64,7 +64,7 @@ func SvcStreamAudio(ctx context.Context, db *mongo.Database, dbUser *user.DBUser
 
 	// This checks everything before it sends for the first time, so only listen after
 	// that. It's already watching for changes by then, so it can't miss a logout.
-	stop(watchWhileLoggedIn(listenCtx, db, dbUser, hashedSessionToken, func(current *genmicrophone.MicrophoneServer) error {
+	stop(watchWhileLoggedIn(listenCtx, db, dbUser, credential, func(current *genmicrophone.MicrophoneServer) error {
 		// Sent again when something else changes, like its name or microphones
 		if server == nil {
 			server = current

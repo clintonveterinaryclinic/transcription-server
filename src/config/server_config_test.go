@@ -20,6 +20,7 @@ func valid() ServerConfig {
 		TreeNameMaxLen: 64, TreeDescriptionMaxLen: 500, TreeQuestionMaxLen: 200, MaxSessions: 5, MaxPasswordAttempts: 5,
 		SessionTokenLen: 21, SessionLengthSeconds: 604800, WatchSessionsPollingPeriodS: 1, MaxOpenStreams: 500,
 		AIURL: "http://127.0.0.1:50051", MaxRecordings: 4,
+		MaxAPIKeys: 5, APIKeyLen: 72, APIKeyNameMinLen: 1, APIKeyNameMaxLen: 64, APIKeyDescriptionMaxLen: 500,
 		HTTPPort: 8080, WebhookURL: "http://localhost:8084",
 	}
 }
@@ -63,6 +64,13 @@ func TestGetProblems(t *testing.T) {
 		"SESSION_LENGTH_SECONDS is 0":          func(c *ServerConfig) { c.SessionLengthSeconds = 0 },
 		"SESSION_LENGTH_SECONDS is 9":          func(c *ServerConfig) { c.SessionLengthSeconds = math.MaxInt64 },
 		"WATCH_SESSIONS_POLLING_PERIOD_S is 0": func(c *ServerConfig) { c.WatchSessionsPollingPeriodS = 0 },
+		"MAX_API_KEYS is 0":                    func(c *ServerConfig) { c.MaxAPIKeys = 0 },
+		"MAX_API_KEYS is 101":                  func(c *ServerConfig) { c.MaxAPIKeys = 101 },
+		"API_KEY_LEN is 21":                    func(c *ServerConfig) { c.APIKeyLen = 21 },
+		"API_KEY_LEN is 73":                    func(c *ServerConfig) { c.APIKeyLen = 73 },
+		"API_KEY_NAME_MIN_LEN is 0":            func(c *ServerConfig) { c.APIKeyNameMinLen = 0 },
+		"API_KEY_NAME_MAX_LEN is 0":            func(c *ServerConfig) { c.APIKeyNameMaxLen = 0 },
+		"API_KEY_DESCRIPTION_MAX_LEN is 1001":  func(c *ServerConfig) { c.APIKeyDescriptionMaxLen = 1001 },
 		"CHAT_MESSAGE_MAX_LEN is 0":            func(c *ServerConfig) { c.ChatMessageMaxLen = 0 },
 		"LLM_CONTEXT_MAX_LEN is 100001":        func(c *ServerConfig) { c.LLMContextMaxLen = 100_001 },
 		"TREE_NAME_MAX_LEN is 0":               func(c *ServerConfig) { c.TreeNameMaxLen = 0 },

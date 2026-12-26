@@ -159,12 +159,12 @@ func login(cfg *config.ServerConfig, ctx context.Context, db *mongo.Database, us
 // # Returns
 //
 //   - *user.DBUser: The logged in user. Nil if the session token isn't valid.
-//   - string: Hash of the session token
+//   - user.Credential: The session, for AuthInfo and streams
 //   - *genutil.Problem: Set if we couldn't check the token, which doesn't mean that it's invalid. Nil if there were no problems.
-func GetUserFromSessionToken(ctx context.Context, db *mongo.Database, unhashedSessionToken string) (*user.DBUser, string, *genutil.Problem) {
+func GetUserFromSessionToken(ctx context.Context, db *mongo.Database, unhashedSessionToken string) (*user.DBUser, user.Credential, *genutil.Problem) {
 	hashedToken := *util.QuickInsecureHash(unhashedSessionToken)
 	dbUser, problem := repository.FindUserByHashedSessionToken(ctx, db, hashedToken)
-	return dbUser, hashedToken, problem
+	return dbUser, user.Credential{HashedSessionToken: hashedToken}, problem
 }
 
 func makeInvalidCredsProblemList(publicField genutil.Field, hrPublicField string) *genutil.ProblemList {

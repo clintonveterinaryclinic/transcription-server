@@ -34,7 +34,7 @@ func (s *Server) WatchMicrophoneServers(req *genmicrophone.WatchMicrophoneServer
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcWatchMicrophoneServers(stream.Context(), db, info.User, info.HashedSessionToken, stream.Send)
+	return service.SvcWatchMicrophoneServers(stream.Context(), db, info.User, info.Credential, stream.Send)
 }
 
 // AddMicrophoneServer adds a new microphone server
@@ -125,5 +125,5 @@ func (s *Server) StreamAudio(req *genmicrophone.StreamAudioRequest, stream grpc.
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	info := grpcimpl.GetAuthInfo(stream.Context())
-	return service.SvcStreamAudio(stream.Context(), db, info.User, info.HashedSessionToken, req, stream.Send)
+	return service.SvcStreamAudio(stream.Context(), db, info.User, info.Credential, req, stream.Send)
 }

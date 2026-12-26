@@ -167,7 +167,7 @@ func TestAnalyses(t *testing.T) {
 	defer func() { stop() }()
 	var last string
 	watch := func(id string) error {
-		return SvcWatchAnalysis(ctx, db, asker, "token", &genanalysis.WatchAnalysisRequest{AnalysisUuid: id}, func(response *genanalysis.WatchAnalysisResponse) error {
+		return SvcWatchAnalysis(ctx, db, asker, withToken, &genanalysis.WatchAnalysisRequest{AnalysisUuid: id}, func(response *genanalysis.WatchAnalysisResponse) error {
 			last = show(response.Analysis)
 			if response.Analysis.State == genanalysis.AnalysisState_DONE {
 				setPrivileges(genuser.Privileges_GUEST)
