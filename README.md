@@ -1,7 +1,7 @@
 # Transcription Server
 Server for interacting with users and coordinating recordings and transcriptions. Written in Go, using gRPC and MongoDB.
 
-Users, logging in, sessions, rooms, and connecting to microphone servers are done. Changing the settings of a microphone, recordings, and transcriptions aren't written yet, see [What's next](#whats-next).
+Users, logging in, sessions, rooms, microphone servers, and listening to a microphone are done. Recordings and transcriptions aren't written yet, see [What's next](#whats-next).
 
 - [Getting started](#getting-started)
 - [Project layout](#project-layout)
@@ -44,9 +44,10 @@ Servers that start at the same time make the admin together, as long as they hav
 | `src/service` | What each request does: validation, permissions, and making the response |
 | `src/repository` | Every database query |
 | `src/model` | What is stored in the database, and how types like enums are stored |
-| `src/microphoneclient` | Stays connected to the microphone servers |
+| `src/microphoneclient` | Stays connected to the microphone servers, and sends them requests |
 | `src/mongowrap` | Connects to MongoDB |
 | `src/mongotest` | Makes databases for tests |
+| `src/microphonetest` | A fake microphone server for tests |
 | `src/util` | Passwords, random strings, and input validation |
 | `src/log` | Logging |
 | `src/generated` | Generated from the protos. Not committed, don't edit it. |
@@ -81,8 +82,10 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `AddMicrophoneServer` | `ADMIN` | Adds a microphone server |
 | | `EditMicrophoneServer` | `ADMIN` | Changes the name or URL of a microphone server |
 | | `DeleteMicrophoneServer` | `ADMIN` | Deletes a microphone server, and removes its microphones from their rooms |
+| | `UpdateMicrophoneSettings` | `ADMIN` | Changes the gain, high pass, or low pass of a microphone |
+| | `StreamAudio` | `ADMIN` | Streams the audio of a microphone, to listen to it |
 
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, and `WatchMicrophoneServers` are server streams, everything else is unary. All of them have a request in Bruno.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
 
 Update and edit requests only change the fields that are sent. Sending a blank alias, or an empty microphone for a room, removes it.
 
@@ -130,7 +133,7 @@ Computers with microphones, that run [transcription-microphone](https://github.c
 | `microphones` | The ones that were available the last time it sent them, each with a `microphone_uuid`, `port`, `name`, and `settings`. Replaced as a whole every time. |
 | `online` | If this server is connected to it right now |
 
-Clients never connect to a microphone server themselves. Admins use `MicrophoneAdmin`. `UpdateMicrophoneSettings`, for the gain, high pass, and low pass of a microphone, **isn't written yet**, so it returns `Unimplemented`.
+Clients never connect to a microphone server themselves. Admins use `MicrophoneAdmin`, and this server passes it on.
 
 **Connecting:** `KeepConnected` in `src/microphoneclient` watches the collection, so it notices by itself when one is added, changed, or deleted. Requests only change the database.
 - If it can't connect, or the connection is lost, it tries again every 5 seconds. The microphones and rooms stay the way they are.
@@ -139,9 +142,20 @@ Clients never connect to a microphone server themselves. Admins use `MicrophoneA
 
 **Deleting:** Permanent. Rooms that use one of its microphones won't have a microphone anymore.
 
+**Settings:** `UpdateMicrophoneSettings` is passed on to the microphone server, which checks and saves them. Its problems are sent to the client the way they are. The new settings come back like any other change to its microphones, so `WatchMicrophoneServers` sends them too. The microphone server has to be online, and has 5 seconds to answer.
+
 Services in `backend` are never registered here. `TestBackendIsSeparate` in `main_test.go` checks that.
 
 The UUID of a microphone is made from the port it's plugged into, so a broken one can be replaced without changing the room.
+
+### Listening
+`StreamAudio` lets an admin listen to a microphone. Every listener gets their own connection to the microphone server, which is closed as soon as they stop. The audio isn't changed or saved here.
+
+- **Ending:** It ends with the session and with the admin privileges, like the [other streams](#streams), and also when the microphone server is deleted or gets another URL.
+- **Logs:** This can listen in on a room, so the server logs which admin starts and stops listening, and to which microphone and server.
+- **Microphone server doesn't answer:** If there is no audio for 5 seconds, the stream ends with `Unavailable`. A microphone also sends audio when it's quiet, so that means something is wrong.
+- **Slow clients:** At most 10 pieces of audio wait for a client, which is about 0.4 seconds. After that the oldest is dropped. `first_sample` isn't changed, so the client can see how much is missing. A client that doesn't accept anything for 30 seconds is stopped, because it may be gone while the microphone is still on.
+- **What we can't drop:** gRPC keeps about 64 KB for each stream on this server, and as much in the client, together about 4 seconds of audio. A proxy in between can keep a lot more. After a problem with the network, a client can get that old audio all at once, so it has to skip what is too old, or listen again if it stays behind.
 
 ## Sessions
 Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
@@ -181,16 +195,16 @@ var requirements = []Requirement{
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
 - `allOf` is every request of a service, including ones that are added later.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms` and `WatchMicrophoneServers` do that with `PermissionDenied`.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` and `WatchMicrophoneServers` also to the rooms or microphone servers.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` and `WatchMicrophoneServers` also to the rooms or microphone servers. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
 
 - **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
 - **Order of sessions:** The ones that expire first are at the top, then sorted by UUID.
 - **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session, and only needs one change stream for everything.
-- **Limit:** All users together can have `MAX_OPEN_STREAMS` open. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
+- **Limit:** All users together can have `MAX_OPEN_STREAMS` open, and someone who listens to a microphone counts too. Every stream has one change stream. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
 
 ## Errors
 Most problems are sent in the response as a `Problem`, from `util/problem.proto`:
@@ -204,7 +218,7 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
 | `NOT_FOUND` | The user, session, room, microphone, or microphone server doesn't exist |
-| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken or the user is locked out. |
+| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the user is locked out, or the microphone server is offline. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
 ### Fields
@@ -216,16 +230,17 @@ Clients use `field` to show a problem next to the right input, so always set it 
 - **In clients:** Show problems without a field, or with one that has no input on the screen, as a general message.
 
 ### Statuses
-Requests that are refused, streams that end, and searches that fail return a gRPC status instead:
+Requests that are refused, streams that end, and searches that fail return a gRPC status instead. The message can be shown to the user.
 | Status | Meaning |
 | --- | --- |
 | `Unauthenticated` | The session token is missing, wrong, or expired. Log in again. |
 | `PermissionDenied` | The user doesn't have the privileges for this |
-| `ResourceExhausted` | Too many open streams |
-| `InvalidArgument` | The search is too long |
-| `Unavailable` | The database had a problem. The session may still be valid, so try again later. |
+| `ResourceExhausted` | Too many open streams, here or on the microphone server |
+| `InvalidArgument` | The search is too long, or a UUID in `StreamAudio` isn't valid |
+| `NotFound` | Only for `StreamAudio`. The microphone server doesn't exist or was deleted, or the microphone isn't plugged in. |
+| `Unavailable` | The database had a problem. The session may still be valid, so try again later. For `StreamAudio`, also that the microphone server is offline, the microphone can't be used, or the client is too slow. |
 
-Database errors are only logged, and never sent to the client.
+Database errors, and errors from the connection to a microphone server, are only logged and never sent to the client.
 
 ## Database
 | Collection | What's in it |
@@ -320,11 +335,13 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./...
 ```
-The repository, login, admin, search, room, and microphone server tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, room, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 
-There are no tests for the rest of logging in, the handlers, or the session interceptor yet.
+The tests for listening use a fake microphone server, and one of them goes through the interceptors and a real connection. Use `go test -race` after changing something there.
+
+There are no tests for the rest of logging in or most of the handlers yet.
 
 ## Adding a request
 1. Add it to a proto in `local-dev/proto`, and run `apply` to regenerate the Go code.
@@ -348,7 +365,6 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The user code can't be changed after registering, except in the database.
 
 ## What's next
-1. **Microphone settings:** Pass `UpdateMicrophoneSettings` on to the microphone server.
-2. **App:** Pages to manage rooms and microphone servers.
-3. **Recordings:** Stream the audio from the microphone of a room and save it, with the name of the room copied into the recording.
-4. **Transcriptions:** Turn recordings into text.
+1. **App:** Pages to manage rooms and microphone servers.
+2. **Recordings:** Stream the audio from the microphone of a room and save it, with the name of the room copied into the recording.
+3. **Transcriptions:** Turn recordings into text.

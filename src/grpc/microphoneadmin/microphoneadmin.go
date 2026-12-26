@@ -12,7 +12,7 @@ import (
 )
 
 // Server implements the MicrophoneAdmin service. The admin interceptor makes sure
-// that only admins can use it. UpdateMicrophoneSettings isn't written yet.
+// that only admins can use it.
 type Server struct {
 	genmicrophone.UnimplementedMicrophoneAdminServer
 	Tools *grpcimpl.Tools
@@ -90,4 +90,40 @@ func (s *Server) DeleteMicrophoneServer(ctx context.Context, req *genmicrophone.
 
 	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
 	return service.SvcDeleteMicrophoneServer(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req), nil
+}
+
+// UpdateMicrophoneSettings changes the settings of a microphone
+//
+// # Parameters
+//
+//   - ctx:
+//   - req:
+//
+// # Returns
+//
+//   - *genmicrophone.UpdateMicrophoneSettingsResponse:
+//   - error:
+func (s *Server) UpdateMicrophoneSettings(ctx context.Context, req *genmicrophone.UpdateMicrophoneSettingsRequest) (*genmicrophone.UpdateMicrophoneSettingsResponse, error) {
+	log.Debug("Received UpdateMicrophoneSettings request")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	return service.SvcUpdateMicrophoneSettings(ctx, db, grpcimpl.GetAuthInfo(ctx).User, req), nil
+}
+
+// StreamAudio streams the audio of a microphone. The stream ends when this returns.
+//
+// # Parameters
+//
+//   - req:
+//   - stream:
+//
+// # Returns
+//
+//   - error:
+func (s *Server) StreamAudio(req *genmicrophone.StreamAudioRequest, stream grpc.ServerStreamingServer[genmicrophone.StreamAudioResponse]) error {
+	log.Debug("Received StreamAudio request")
+
+	db := s.Tools.MongoClient.Database(config.GetServerConfig().MongoDB)
+	info := grpcimpl.GetAuthInfo(stream.Context())
+	return service.SvcStreamAudio(stream.Context(), db, info.User, info.HashedSessionToken, req, stream.Send)
 }

@@ -68,6 +68,7 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genmicrophone.MicrophoneAdmin_EditMicrophoneServer_FullMethodName:     atLeast(genuser.Privileges_ADMIN),
 	genmicrophone.MicrophoneAdmin_DeleteMicrophoneServer_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
 	genmicrophone.MicrophoneAdmin_UpdateMicrophoneSettings_FullMethodName: atLeast(genuser.Privileges_ADMIN),
+	genmicrophone.MicrophoneAdmin_StreamAudio_FullMethodName:              atLeast(genuser.Privileges_ADMIN),
 }
 
 // A stream that only has a context

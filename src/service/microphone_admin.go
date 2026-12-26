@@ -6,6 +6,7 @@ import (
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
+	"github.com/clintonveterinaryclinic/transcription-server/src/microphoneclient"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	genbackend "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/backend/microphone/v1"
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
@@ -147,6 +149,69 @@ func SvcDeleteMicrophoneServer(ctx context.Context, db *mongo.Database, admin *u
 	}
 	log.Info("Admin %s deleted microphone server %s", admin.Username, deleted.Name)
 	return &genmicrophone.DeleteMicrophoneServerResponse{}
+}
+
+// SvcUpdateMicrophoneSettings asks a microphone server to change the settings of one of
+// its microphones. It checks and saves them itself, and sends them back to us like any
+// other change to its microphones, so this doesn't change the database.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - admin: The admin who made the request. Their privileges aren't checked here, the interceptor does that.
+//   - req: Request from the client
+//
+// # Returns
+//
+//   - *genmicrophone.UpdateMicrophoneSettingsResponse: Never nil. Problems are safe to send to the client.
+func SvcUpdateMicrophoneSettings(ctx context.Context, db *mongo.Database, admin *user.DBUser, req *genmicrophone.UpdateMicrophoneSettingsRequest) *genmicrophone.UpdateMicrophoneSettingsResponse {
+	fail := func(problems ...*genutil.Problem) *genmicrophone.UpdateMicrophoneSettingsResponse {
+		return &genmicrophone.UpdateMicrophoneSettingsResponse{Result: &genmicrophone.UpdateMicrophoneSettingsResponse_Problems{Problems: &genutil.ProblemList{Problems: problems}}}
+	}
+	var problems []*genutil.Problem
+	serverUUID, problem := parseUUID(genutil.Field_MICROPHONE_SERVER_UUID, req.GetMicrophoneServerUuid())
+	if problem != nil {
+		problems = append(problems, problem)
+	}
+	microphoneUUID, problem := parseUUID(genutil.Field_MICROPHONE_UUID, req.GetMicrophoneUuid())
+	if problem != nil {
+		problems = append(problems, problem)
+	}
+	if len(problems) > 0 {
+		return fail(problems...)
+	}
+	server, problem := repository.FindMicrophoneServerByUUID(ctx, db, serverUUID)
+	if problem != nil {
+		return fail(problem)
+	}
+	if server == nil {
+		return fail(&genutil.Problem{
+			ProblemType: genutil.ProblemType_NOT_FOUND,
+			Message:     "Microphone server not found",
+			Field:       new(genutil.Field_MICROPHONE_SERVER_UUID),
+		})
+	}
+
+	// The pointers, because a field that isn't sent is different from 0
+	response, err := microphoneclient.UpdateMicrophoneSettings(ctx, server.URL, &genbackend.UpdateMicrophoneSettingsRequest{
+		MicrophoneUuid: microphoneUUID.String(),
+		GainDb:         req.GainDb,
+		HighPassHz:     req.HighPassHz,
+		LowPassHz:      req.LowPassHz,
+	})
+	if err != nil {
+		return fail(&genutil.Problem{
+			ProblemType: genutil.ProblemType_UNAVAILABLE,
+			Message:     status.Convert(err).Message(),
+			Field:       new(genutil.Field_MICROPHONE_SERVER_UUID),
+		})
+	}
+	if problems := response.GetProblems(); problems != nil {
+		return &genmicrophone.UpdateMicrophoneSettingsResponse{Result: &genmicrophone.UpdateMicrophoneSettingsResponse_Problems{Problems: problems}}
+	}
+	log.Info("Admin %s changed the settings of microphone %s of %s at %s", admin.Username, microphoneUUID, server.Name, server.URL)
+	return &genmicrophone.UpdateMicrophoneSettingsResponse{Result: &genmicrophone.UpdateMicrophoneSettingsResponse_Microphone{Microphone: response.GetMicrophone()}}
 }
 
 // makeMicrophoneServerUpdate makes a valid update from the fields of a request.
