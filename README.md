@@ -365,6 +365,6 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The user code can't be changed after registering, except in the database.
 
 ## What's next
-1. **App:** Pages to manage rooms and microphone servers.
+1. **App:** Add, edit, and delete microphone servers.
 2. **Recordings:** Stream the audio from the microphone of a room and save it, with the name of the room copied into the recording.
 3. **Transcriptions:** Turn recordings into text.
