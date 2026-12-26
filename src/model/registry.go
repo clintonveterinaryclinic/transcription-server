@@ -4,19 +4,21 @@ import (
 	"fmt"
 	"reflect"
 
+	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 var (
-	privilegesType = reflect.TypeOf(genuser.Privileges(0))
-	stateType      = reflect.TypeOf(genuser.State(0))
-	uuidType       = reflect.TypeOf(uuid.UUID{})
+	privilegesType     = reflect.TypeOf(genuser.Privileges(0))
+	stateType          = reflect.TypeOf(genuser.State(0))
+	recordingStateType = reflect.TypeOf(gentranscription.RecordingState(0))
+	uuidType           = reflect.TypeOf(uuid.UUID{})
 )
 
 // NewRegistry is the default registry plus codecs for how we store these types:
-//   - genuser.Privileges and genuser.State as their name ("DOCTOR"), not a number
+//   - genuser.Privileges, genuser.State and gentranscription.RecordingState as their name ("DOCTOR"), not a number
 //   - uuid.UUID as binary subtype 4
 //
 // Set it on the client (options.Client().SetRegistry) so decoding results,
@@ -31,6 +33,7 @@ func NewRegistry() *bson.Registry {
 
 	registerEnum(reg, privilegesType, genuser.Privileges_name, genuser.Privileges_value)
 	registerEnum(reg, stateType, genuser.State_name, genuser.State_value)
+	registerEnum(reg, recordingStateType, gentranscription.RecordingState_name, gentranscription.RecordingState_value)
 	reg.RegisterTypeEncoder(uuidType, bson.ValueEncoderFunc(encodeUUID))
 	reg.RegisterTypeDecoder(uuidType, bson.ValueDecoderFunc(decodeUUID))
 

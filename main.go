@@ -11,8 +11,10 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/model"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
+	"github.com/clintonveterinaryclinic/transcription-server/src/model/transcription"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/mongowrap"
+	"github.com/clintonveterinaryclinic/transcription-server/src/recorder"
 	"github.com/clintonveterinaryclinic/transcription-server/src/service"
 	"google.golang.org/grpc"
 
@@ -20,6 +22,7 @@ import (
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
+	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 	grpcimpl "github.com/clintonveterinaryclinic/transcription-server/src/grpc"
@@ -27,6 +30,7 @@ import (
 	grpcmicrophoneadmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/microphoneadmin"
 	grpcnoauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/noauth"
 	grpcroom "github.com/clintonveterinaryclinic/transcription-server/src/grpc/room"
+	grpctranscription "github.com/clintonveterinaryclinic/transcription-server/src/grpc/transcription"
 	grpcuser "github.com/clintonveterinaryclinic/transcription-server/src/grpc/user"
 	grpcuseradmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/useradmin"
 	grpcversion "github.com/clintonveterinaryclinic/transcription-server/src/grpc/version"
@@ -43,12 +47,14 @@ func main() {
 	user.ApplyIndexes(context.Background(), db)
 	room.ApplyIndexes(context.Background(), db)
 	microphone.ApplyIndexes(context.Background(), db)
+	transcription.ApplyIndexes(context.Background(), db)
 	if problems := service.MakeFirstAdmin(context.Background(), db, config); problems != nil {
 		log.Abort("Unable to make the first admin: %v", problems)
 	}
 
 	tools := grpcimpl.Tools{
 		MongoClient: mongoClient,
+		Recorder:    recorder.New(db, config.AIURL),
 	}
 
 	listener := makeListener(config)
@@ -59,6 +65,7 @@ func main() {
 	registerServices(server, &tools)
 
 	go microphoneclient.KeepConnected(context.Background(), db)
+	go tools.Recorder.Run(context.Background())
 
 	log.Info("Starting gRPC server")
 	if err := server.Serve(*listener); err != nil {
@@ -80,6 +87,7 @@ func registerServices(server *grpc.Server, tools *grpcimpl.Tools) {
 	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: tools})
 	genmicrophone.RegisterMicrophoneAdminServer(server, &grpcmicrophoneadmin.Server{Tools: tools})
 	genroom.RegisterRoomServiceServer(server, &grpcroom.Server{Tools: tools})
+	gentranscription.RegisterTranscriptionServiceServer(server, &grpctranscription.Server{Tools: tools})
 	genutil.RegisterVersionServer(server, &grpcversion.Server{})
 }
 

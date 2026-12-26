@@ -9,6 +9,7 @@ import (
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/microphone"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/room"
+	"github.com/clintonveterinaryclinic/transcription-server/src/model/transcription"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/user"
 	"github.com/clintonveterinaryclinic/transcription-server/src/repository"
 	"github.com/clintonveterinaryclinic/transcription-server/src/util"
@@ -22,7 +23,8 @@ import (
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
 
-// SvcWatchRooms sends every room, and sends them again every time one changes.
+// SvcWatchRooms sends every room, with its last transcription. Sends them again every
+// time one changes.
 // Ends the stream if the user is no longer at least STAFF, because the interceptor
 // only checks that when it starts. Blocks until the stream ends.
 //
@@ -46,12 +48,20 @@ func SvcWatchRooms(ctx context.Context, db *mongo.Database, dbUser *user.DBUser,
 		if problem != nil {
 			return nil, status.Error(codes.Unavailable, problem.GetMessage())
 		}
+		last, problem := repository.GetLastTranscriptions(ctx, db)
+		if problem != nil {
+			return nil, status.Error(codes.Unavailable, problem.GetMessage())
+		}
 		response := &genroom.WatchRoomsResponse{}
 		for _, dbRoom := range rooms {
-			response.Rooms = append(response.Rooms, dbRoom.ToProto())
+			converted := dbRoom.ToProto()
+			if current, exists := last[dbRoom.UUID]; exists {
+				converted.Transcription = current.ToProto()
+			}
+			response.Rooms = append(response.Rooms, converted)
 		}
 		return response, nil
-	}, room.Collection)
+	}, room.Collection, transcription.Collection)
 }
 
 // SvcAddRoom adds a new room.
@@ -130,6 +140,18 @@ func SvcDeleteRoom(ctx context.Context, db *mongo.Database, admin *user.DBUser, 
 	roomUUID, problem := parseUUID(genutil.Field_ROOM_UUID, req.GetRoomUuid())
 	if problem != nil {
 		return &genroom.DeleteRoomResponse{Problem: problem}
+	}
+	active, problem := repository.GetActiveTranscriptions(ctx, db)
+	if problem != nil {
+		return &genroom.DeleteRoomResponse{Problem: problem}
+	}
+	if slices.ContainsFunc(active, func(t transcription.DBTranscription) bool { return t.RoomUUID == roomUUID }) {
+		// Nobody could stop it anymore
+		return &genroom.DeleteRoomResponse{Problem: &genutil.Problem{
+			ProblemType: genutil.ProblemType_UNAVAILABLE,
+			Message:     "This room is being recorded. Stop that first.",
+			Field:       new(genutil.Field_ROOM_UUID),
+		}}
 	}
 	deleted, problem := repository.DeleteRoom(ctx, db, roomUUID)
 	if problem != nil {

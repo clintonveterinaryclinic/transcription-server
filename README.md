@@ -1,7 +1,7 @@
 # Transcription Server
 Server for interacting with users and coordinating recordings and transcriptions. Written in Go, using gRPC and MongoDB.
 
-Users, logging in, sessions, rooms, microphone servers, and listening to a microphone are done. Recordings and transcriptions aren't written yet, see [What's next](#whats-next).
+It records what is said in a room as text. The microphones are on [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone) servers, and [transcription-ai](https://github.com/clintonveterinaryclinic/transcription-ai) turns the speech into text.
 
 - [Getting started](#getting-started)
 - [Project layout](#project-layout)
@@ -9,6 +9,7 @@ Users, logging in, sessions, rooms, microphone servers, and listening to a micro
 - [Users](#users)
 - [Rooms](#rooms)
 - [Microphone servers](#microphone-servers)
+- [Recording](#recording)
 - [Sessions](#sessions)
 - [Streams](#streams)
 - [Errors](#errors)
@@ -18,7 +19,6 @@ Users, logging in, sessions, rooms, microphone servers, and listening to a micro
 - [Tests](#tests)
 - [Adding a request](#adding-a-request)
 - [Known limitations](#known-limitations)
-- [What's next](#whats-next)
 
 ## Getting started
 ```
@@ -45,9 +45,11 @@ Servers that start at the same time make the admin together, as long as they hav
 | `src/repository` | Every database query |
 | `src/model` | What is stored in the database, and how types like enums are stored |
 | `src/microphoneclient` | Stays connected to the microphone servers, and sends them requests |
+| `src/recorder` | Records the rooms that should be recording, and saves the text |
+| `src/aiclient` | Sends audio to `transcription-ai`, and gets the text |
 | `src/mongowrap` | Connects to MongoDB |
 | `src/mongotest` | Makes databases for tests |
-| `src/microphonetest` | A fake microphone server for tests |
+| `src/microphonetest`, `src/aitest` | A fake microphone server and a fake `transcription-ai` for tests |
 | `src/util` | Passwords, random strings, and input validation |
 | `src/log` | Logging |
 | `src/generated` | Generated from the protos. Not committed, don't edit it. |
@@ -74,10 +76,16 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `ResetPasswordAttempts` | `ADMIN` | Unlocks a user who used the wrong password too many times |
 | | `UpdateUserState` | `ADMIN` | Activates, disables, or deletes a user, and logs them out everywhere |
 | | `UpdateUserPermissions` | `ADMIN` | Changes the privileges of a user |
-| `RoomService` | `WatchRooms` | `STAFF` | Streams every room |
+| `RoomService` | `WatchRooms` | `STAFF` and up | Streams every room, and its last transcription |
 | | `AddRoom` | `ADMIN` | Adds a room |
 | | `EditRoom` | `ADMIN` | Changes the name or microphone of a room |
 | | `DeleteRoom` | `ADMIN` | Deletes a room from the database |
+| `TranscriptionService` | `StartRecording` | `STAFF` and up | Starts recording in a room |
+| | `PauseRecording` | `STAFF` and up | Stops listening for a while |
+| | `ResumeRecording` | `STAFF` and up | Goes on after a pause |
+| | `StopRecording` | `STAFF` and up | Ends a recording |
+| | `GetTranscriptions` | `STAFF` and up | The transcriptions that were started last, 50 at a time |
+| | `WatchTranscription` | `STAFF` and up | Streams the text of a transcription, live |
 | `MicrophoneAdmin` | `WatchMicrophoneServers` | `ADMIN` | Streams every microphone server, with its microphones and if it's online |
 | | `AddMicrophoneServer` | `ADMIN` | Adds a microphone server |
 | | `EditMicrophoneServer` | `ADMIN` | Changes the name or URL of a microphone server |
@@ -85,7 +93,7 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `UpdateMicrophoneSettings` | `ADMIN` | Changes the gain, high pass, or low pass of a microphone |
 | | `StreamAudio` | `ADMIN` | Streams the audio of a microphone, to listen to it |
 
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
 
 Update and edit requests only change the fields that are sent. Sending a blank alias, or an empty microphone for a room, removes it.
 
@@ -120,7 +128,7 @@ Every room has a unique name, and can have one microphone. Staff, doctors, and a
 
 **Microphone:** Can only be in one room, and has to be plugged in when it's chosen. It stays the microphone of that room when it's unplugged later. A room saves the UUID of the microphone and of its server, because two servers can have a microphone with the same UUID.
 
-**Deleting:** Permanent, unlike users. A recording will copy the name of its room when it starts, so old recordings still show where they were made.
+**Deleting:** Permanent, unlike users. Not possible while the room is being recorded. A transcription copies the name of its room when it starts, so old ones still show where they were made.
 
 ## Microphone servers
 Computers with microphones, that run [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone). This server is the client, and uses the requests in `local-dev/proto/cvc/transcription/backend/microphone`. Admins add them, and this server stays connected to each one and saves which microphones they have.
@@ -156,6 +164,33 @@ The UUID of a microphone is made from the port it's plugged into, so a broken on
 - **Microphone server doesn't answer:** If there is no audio for 5 seconds, the stream ends with `Unavailable`. A microphone also sends audio when it's quiet, so that means something is wrong.
 - **Slow clients:** At most 10 pieces of audio wait for a client, which is about 0.4 seconds. After that the oldest is dropped. `first_sample` isn't changed, so the client can see how much is missing. A client that doesn't accept anything for 30 seconds is stopped, because it may be gone while the microphone is still on.
 - **What we can't drop:** gRPC keeps about 64 KB for each stream on this server, and as much in the client, together about 4 seconds of audio. A proxy in between can keep a lot more. After a problem with the network, a client can get that old audio all at once, so it has to skip what is too old, or listen again if it stays behind.
+
+## Recording
+Everyone from staff up can start, pause, and stop recording in a room, and read what was said. They all see the same: a room can only be recorded once at a time, and anyone can stop what someone else started. **Only the text is saved, never the audio.** What is said is never logged.
+
+Transcriptions have their own collection:
+| Field | Purpose |
+| --- | --- |
+| `_id` | UUID, generated when it's started |
+| `room_name` | Human readable name of the room, copied when it's started |
+| `room_uuid`, `microphone` | The room, which may be deleted by now, and the microphone it had |
+| `started_by` | UUID and full name of the user who started it |
+| `started`, `stopped` | Unix timestamps in seconds |
+| `state` | `RECORDING`, `PAUSED`, or `STOPPED` |
+| `length_ms`, `resumed_ms` | How long it was recording before it was last resumed, and when that was. Pauses don't count. |
+| `problem` | Why nothing is transcribed right now, like a microphone that is unplugged |
+| `chunks` | The text. Each one has a `time_diff_ms`, which is when it was said since the start, and its `text`. |
+
+**How it works:** Requests only change the database. `Recorder` in `src/recorder` watches the collection, and streams the audio of every room that should be recording from its microphone server to `transcription-ai`. The text that comes back is added to `chunks`. So recording goes on when the app is closed, and after this server restarts.
+
+- **Drafts:** What is being said right now is only kept in memory, and sent to everyone who watches. It becomes a chunk when the sentence is done.
+- **Pausing and stopping:** The microphone is closed right away. What was already said is still transcribed, which can take a few seconds. After 30 seconds it gives up on the rest.
+- **Problems:** If the microphone or `transcription-ai` doesn't work, it tries again every 3 seconds, and `problem` says why. What is said in the meantime is lost, but the times of the text after it are right.
+- **Order:** Chunks are saved in the order they were transcribed. Around a pause that can be different from when they were said, so sort them by `time_diff_ms`.
+- **Limit:** At most `MAX_RECORDINGS` rooms at once, also counting the ones that are paused. If two rooms start at exactly the same time, there can be one more.
+- **One server:** Only run one of this server on a database. A second one would record everything twice, and drafts are only on the server that made them.
+
+`transcription-ai` has no login and nothing is encrypted by itself, so only this server should be able to connect to it. `AI_URL` can be `https`, the same as the [microphone servers](#microphone-servers).
 
 ## Sessions
 Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
@@ -198,7 +233,7 @@ var requirements = []Requirement{
 Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for `WatchRooms` and `WatchMicrophoneServers` also to the rooms or microphone servers. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for the last three also to the rooms, transcriptions, or microphone servers. `WatchTranscription` only sends the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
 
 - **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
@@ -247,6 +282,7 @@ Database errors, and errors from the connection to a microphone server, are only
 | --- | --- |
 | `users` | Users, with their sessions |
 | `rooms` | Rooms, and which microphone each one uses |
+| `transcriptions` | What was said in the rooms, see [Recording](#recording) |
 | `microphone_servers` | Microphone servers, with the microphones that were available the last time they sent them |
 
 The indexes are made when the server starts.
@@ -274,6 +310,8 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | --- | --- | --- |
 | `SERVER_GRPC_PORT` | 50051 | Port to listen on |
 | `SERVER_GRPC_IP` | | IP to listen on. All of them if it isn't set. |
+| `AI_URL` | http://transcription-ai:50051 | Where [transcription-ai](https://github.com/clintonveterinaryclinic/transcription-ai) is |
+| `MAX_RECORDINGS` | 4 | Max number of rooms that can be recorded at once, at most 20. `AI_MAX_STREAMS` of `transcription-ai` has to be higher. |
 | `MONGO_REPLICA_URIS` | mongodb:27017 | Comma separated `host:port` list |
 | `MONGO_REPLICA_SET` | rs0 | Name of the replica set |
 | `MONGO_DIRECT` | | `true` to only connect to the host in `MONGO_REPLICA_URIS`, see [below](#running-outside-of-the-dev-container). Needs exactly one host. |
@@ -303,7 +341,7 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 MongoDB is forwarded to port 8050, but the replica set tells clients to connect to `mongodb:27017`, which only exists inside of Docker. `MONGO_DIRECT` ignores that and stays on the host you give it:
 ```
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
-export MONGO_REPLICA_URIS=127.0.0.1:8050 MONGO_DIRECT=true SERVER_GRPC_IP=127.0.0.1 SERVER_GRPC_PORT=8081
+export MONGO_REPLICA_URIS=127.0.0.1:8050 MONGO_DIRECT=true SERVER_GRPC_IP=127.0.0.1 SERVER_GRPC_PORT=8081 AI_URL=http://127.0.0.1:8083
 go run .
 ```
 Stop the dev container first, because it uses port 8081 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
@@ -335,7 +373,7 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./...
 ```
-The repository, login, admin, search, room, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, room, recording, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 
@@ -363,7 +401,4 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The last admin can disable themselves. That can only be undone in the database.
 - One user can use up all the open streams. There is no limit per user.
 - The user code can't be changed after registering, except in the database.
-
-## What's next
-1. **Recordings:** Stream the audio from the microphone of a room and save it, with the name of the room copied into the recording.
-2. **Transcriptions:** Turn recordings into text.
+- Transcriptions can't be deleted, except in the database.

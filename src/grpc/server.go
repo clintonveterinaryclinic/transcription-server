@@ -1,7 +1,11 @@
 package grpc
 
-import "go.mongodb.org/mongo-driver/v2/mongo"
+import (
+	"github.com/clintonveterinaryclinic/transcription-server/src/recorder"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
 
 type Tools struct {
 	MongoClient *mongo.Client
+	Recorder    *recorder.Recorder
 }

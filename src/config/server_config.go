@@ -16,6 +16,12 @@ type ServerConfig struct {
 	ServerIP   *string `env:"SERVER_GRPC_IP"`
 	ServerPort int     `env:"SERVER_GRPC_PORT,required"`
 
+	// Where transcription-ai is, like http://10.0.0.6:50051
+	AIURL string `env:"AI_URL,required"`
+
+	// Max number of rooms that can be recorded at once, also while they are paused
+	MaxRecordings int `env:"MAX_RECORDINGS,required"`
+
 	// bcrypt cost for encryption
 	PasswordHashCost int `env:"SERVER_PASSWORD_COST,required"`
 
@@ -132,6 +138,9 @@ const maxSessionTokenLen = 1024
 // of them when it starts
 const maxOpenStreams = 10_000
 
+// Each one is a stream of audio, and a microphone server allows 20
+const maxRecordings = 20
+
 // More doesn't fit in a time.Duration
 const maxSeconds = int64(math.MaxInt64 / time.Second)
 
@@ -183,6 +192,7 @@ func (c *ServerConfig) getProblems() []string {
 	check("SESSION_TOKEN_LEN", int64(c.SessionTokenLen), minSessionTokenLen, maxSessionTokenLen)
 	check("SESSION_LENGTH_SECONDS", c.SessionLengthSeconds, 1, maxSeconds)
 	check("WATCH_SESSIONS_POLLING_PERIOD_S", int64(c.WatchSessionsPollingPeriodS), 1, maxSeconds)
+	check("MAX_RECORDINGS", int64(c.MaxRecordings), 1, maxRecordings)
 	check("MAX_OPEN_STREAMS", int64(c.MaxOpenStreams), 1, maxOpenStreams)
 	return problems
 }

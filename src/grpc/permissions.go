@@ -13,6 +13,7 @@ import (
 
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
+	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 )
 
@@ -30,6 +31,7 @@ var requirements = []Requirement{
 		genroom.RoomService_EditRoom_FullMethodName,
 		genroom.RoomService_DeleteRoom_FullMethodName,
 	),
+	RequireAtLeastStaff(allOf(gentranscription.TranscriptionService_ServiceDesc)),
 	RequireAtLeastStaff(
 		genuser.UserService_SearchForUser_FullMethodName,
 		genroom.RoomService_WatchRooms_FullMethodName,

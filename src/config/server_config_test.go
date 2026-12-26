@@ -17,6 +17,7 @@ func valid() ServerConfig {
 		UserCodeMin: 1, UserCodeMax: math.MaxInt32,
 		UserSearchMaxResults: 50, UserSearchMaxLen: 100, MaxSessions: 5, MaxPasswordAttempts: 5,
 		SessionTokenLen: 21, SessionLengthSeconds: 604800, WatchSessionsPollingPeriodS: 1, MaxOpenStreams: 500,
+		AIURL: "http://127.0.0.1:50051", MaxRecordings: 4,
 	}
 }
 
@@ -57,6 +58,8 @@ func TestGetProblems(t *testing.T) {
 		"SESSION_LENGTH_SECONDS is 0":          func(c *ServerConfig) { c.SessionLengthSeconds = 0 },
 		"SESSION_LENGTH_SECONDS is 9":          func(c *ServerConfig) { c.SessionLengthSeconds = math.MaxInt64 },
 		"WATCH_SESSIONS_POLLING_PERIOD_S is 0": func(c *ServerConfig) { c.WatchSessionsPollingPeriodS = 0 },
+		"MAX_RECORDINGS is 0":                  func(c *ServerConfig) { c.MaxRecordings = 0 },
+		"MAX_RECORDINGS is 21":                 func(c *ServerConfig) { c.MaxRecordings = 21 },
 		"MAX_OPEN_STREAMS is 0":                func(c *ServerConfig) { c.MaxOpenStreams = 0 },
 		"MAX_OPEN_STREAMS is 10001":            func(c *ServerConfig) { c.MaxOpenStreams = 10001 },
 		"MAX_OPEN_STREAMS is 9223372036854775": func(c *ServerConfig) { c.MaxOpenStreams = math.MaxInt },

@@ -40,6 +40,30 @@ func GetRooms(ctx context.Context, db *mongo.Database) ([]room.DBRoom, *genutil.
 	return rooms, nil
 }
 
+// FindRoomByUUID gets a room.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//   - roomUUID:
+//
+// # Returns
+//
+//   - *room.DBRoom: Nil if there was a problem
+//   - *genutil.Problem: Pointer to a potential problem that came up, also if it doesn't exist. Nil if there were no problems.
+func FindRoomByUUID(ctx context.Context, db *mongo.Database, roomUUID uuid.UUID) (*room.DBRoom, *genutil.Problem) {
+	var found room.DBRoom
+	err := db.Collection(room.Collection).FindOne(ctx, bson.M{"_id": roomUUID}).Decode(&found)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, makeRoomNotFoundProblem()
+	}
+	if err != nil {
+		return nil, makeServerProblem("Unable to look up the room", err)
+	}
+	return &found, nil
+}
+
 // AddRoom inserts a new room exactly as given.
 //
 // # Parameters

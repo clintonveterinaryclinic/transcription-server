@@ -18,6 +18,7 @@ import (
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
+	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
@@ -54,6 +55,13 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	genroom.RoomService_AddRoom_FullMethodName:    atLeast(genuser.Privileges_ADMIN),
 	genroom.RoomService_EditRoom_FullMethodName:   atLeast(genuser.Privileges_ADMIN),
 	genroom.RoomService_DeleteRoom_FullMethodName: atLeast(genuser.Privileges_ADMIN),
+
+	gentranscription.TranscriptionService_StartRecording_FullMethodName:     atLeast(genuser.Privileges_STAFF),
+	gentranscription.TranscriptionService_PauseRecording_FullMethodName:     atLeast(genuser.Privileges_STAFF),
+	gentranscription.TranscriptionService_ResumeRecording_FullMethodName:    atLeast(genuser.Privileges_STAFF),
+	gentranscription.TranscriptionService_StopRecording_FullMethodName:      atLeast(genuser.Privileges_STAFF),
+	gentranscription.TranscriptionService_GetTranscriptions_FullMethodName:  atLeast(genuser.Privileges_STAFF),
+	gentranscription.TranscriptionService_WatchTranscription_FullMethodName: atLeast(genuser.Privileges_STAFF),
 
 	genuser.UserAdmin_SearchForUser_FullMethodName:         atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_RegisterUser_FullMethodName:          atLeast(genuser.Privileges_ADMIN),
