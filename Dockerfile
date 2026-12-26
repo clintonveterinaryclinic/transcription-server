@@ -20,7 +20,7 @@ RUN     CGO_ENABLED=0 GOARCH=${TARGETARCH} go build \
             -ldflags "-X ${GO_MODULE}/src/grpc/version.version=${VERSION}" \
             -o /app .
 
-# Only the file, for build.sh
+# Only the file, for make build
 FROM    scratch AS binary
 COPY    --from=build /app /transcription-server
 

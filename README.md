@@ -619,13 +619,15 @@ set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-d
 export MONGO_REPLICA_URIS=127.0.0.1:8050 MONGO_DIRECT=true SERVER_GRPC_IP=127.0.0.1 SERVER_GRPC_PORT=8081 SERVER_HTTP_IP=127.0.0.1 SERVER_HTTP_PORT=8084 AI_URL=http://127.0.0.1:8083
 go run .
 ```
+`make run` does the same.
+
 Stop the dev container first, because it uses ports 8081 and 8084 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
 
 ## Building
 ```
-./build.sh
+make build
 ```
-This makes one file that doesn't need anything else: `dist/transcription-server`. It only needs Docker, and works on any Linux. For another kind of processor than the one of this computer, add `amd64` or `arm64`. The version of the server is the git tag or commit.
+This makes one file that doesn't need anything else: `dist/transcription-server`. It only needs Docker, and works on any Linux. For another kind of processor than the one of this computer, use `make build ARCH=arm64` or `ARCH=amd64`. `make help` shows what else there is. The version of the server is the git tag or commit.
 
 It gets its settings from environment variables, like in development. See [Deploying](#deploying) before using it.
 
@@ -652,11 +654,11 @@ transcription.example.com {
 Caddy gets the certificate by itself. Clients then connect to `https://transcription.example.com`. Webhooks use the same address, so set `WEBHOOK_URL` to that too.
 
 ## Tests
-Run these in a dev container terminal, with the databases started:
+With the databases started:
 ```
-set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
-go test ./...
+make test
 ```
+It loads the env files first, and works inside and outside of the dev container.
 The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, listening, and API key tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request, who can use it, and if that works with an API key. It fails if a request is missing, so a new one can't be left open by accident.
