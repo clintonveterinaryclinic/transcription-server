@@ -189,13 +189,15 @@ func SvcSearchForUser(ctx context.Context, db *mongo.Database, dbUser *user.DBUs
 //   - ctx: Context of the request
 //   - db: DB Client
 //   - userUUID: UUID of the user who made the request
-//   - req: Update request from the client. A blank alias removes it.
+//   - req: Update request from the client. A blank alias or LLM context removes it.
 //
 // # Returns
 //
 //   - *genuser.UpdateMyDetailsResponse: The user after the change, or all the problems that are safe to send to the client. Never nil.
 func SvcUpdateMyDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, req *genuser.UpdateMyDetailsRequest) *genuser.UpdateMyDetailsResponse {
-	updated, problems := updateDetails(ctx, db, userUUID, req.FirstName, req.LastName, req.Alias)
+	updated, problems := updateDetails(ctx, db, userUUID, user.DetailsUpdate{
+		FirstName: req.FirstName, LastName: req.LastName, Alias: req.Alias, LLMContext: req.LlmContext,
+	})
 	if problems != nil {
 		return &genuser.UpdateMyDetailsResponse{
 			Result: &genuser.UpdateMyDetailsResponse_Problems{Problems: problems},
@@ -207,17 +209,18 @@ func SvcUpdateMyDetails(ctx context.Context, db *mongo.Database, userUUID uuid.U
 }
 
 // updateDetails validates and saves the details of a user. Fields that are nil
-// are left as they are, and a blank alias removes it.
+// are left as they are, and a blank alias or LLM context removes it.
 //
 // # Returns
 //
 //   - *user.DBUser: The user after the change. Nil if there were problems.
 //   - *genutil.ProblemList: Problems that are safe to send to the client. Nil if the user was changed.
-func updateDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, firstName, lastName, alias *string) (*user.DBUser, *genutil.ProblemList) {
-	update := user.DetailsUpdate{
-		FirstName: trimOptional(firstName),
-		LastName:  trimOptional(lastName),
-		Alias:     trimOptional(alias),
+func updateDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UUID, update user.DetailsUpdate) (*user.DBUser, *genutil.ProblemList) {
+	update = user.DetailsUpdate{
+		FirstName:  trimOptional(update.FirstName),
+		LastName:   trimOptional(update.LastName),
+		Alias:      trimOptional(update.Alias),
+		LLMContext: trimOptional(update.LLMContext),
 	}
 	if problems := update.GetProblems(config.GetServerConfig()); problems != nil {
 		return nil, problems

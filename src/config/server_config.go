@@ -59,6 +59,15 @@ type ServerConfig struct {
 	MicrophoneServerNameMinLen int `env:"MICROPHONE_SERVER_NAME_MIN_LEN,required"`
 	MicrophoneServerNameMaxLen int `env:"MICROPHONE_SERVER_NAME_MAX_LEN,required"`
 
+	// A message in a chat, and what users tell the AI about themselves
+	ChatMessageMaxLen int `env:"CHAT_MESSAGE_MAX_LEN,required"`
+	LLMContextMaxLen  int `env:"LLM_CONTEXT_MAX_LEN,required"`
+
+	// Question trees. Options are as long as questions.
+	TreeNameMaxLen        int `env:"TREE_NAME_MAX_LEN,required"`
+	TreeDescriptionMaxLen int `env:"TREE_DESCRIPTION_MAX_LEN,required"`
+	TreeQuestionMaxLen    int `env:"TREE_QUESTION_MAX_LEN,required"`
+
 	// Numbers
 	UserCodeMin int `env:"USER_CODE_MIN,required"`
 	UserCodeMax int `env:"USER_CODE_MAX,required"` // sent as an int32
@@ -141,6 +150,12 @@ const maxOpenStreams = 10_000
 // Each one is a stream of audio, and a microphone server allows 20
 const maxRecordings = 20
 
+// Characters. The AI can't read much more, and a chat has to fit in one document.
+const maxChatText = 100_000
+
+// Characters. A whole tree has to fit in one document, and in one message.
+const maxTreeText = 1000
+
 // More doesn't fit in a time.Duration
 const maxSeconds = int64(math.MaxInt64 / time.Second)
 
@@ -185,6 +200,11 @@ func (c *ServerConfig) getProblems() []string {
 	checkLen("MICROPHONE_SERVER_NAME", c.MicrophoneServerNameMinLen, c.MicrophoneServerNameMaxLen, unlimited)
 	checkRange("USER_CODE", c.UserCodeMin, c.UserCodeMax, math.MaxInt32)
 
+	check("CHAT_MESSAGE_MAX_LEN", int64(c.ChatMessageMaxLen), 1, maxChatText)
+	check("LLM_CONTEXT_MAX_LEN", int64(c.LLMContextMaxLen), 1, maxChatText)
+	check("TREE_NAME_MAX_LEN", int64(c.TreeNameMaxLen), 1, maxTreeText)
+	check("TREE_DESCRIPTION_MAX_LEN", int64(c.TreeDescriptionMaxLen), 1, maxTreeText)
+	check("TREE_QUESTION_MAX_LEN", int64(c.TreeQuestionMaxLen), 1, maxTreeText)
 	check("USER_SEARCH_MAX_RESULTS", c.UserSearchMaxResults, 1, unlimited)
 	check("USER_SEARCH_MAX_LEN", int64(c.UserSearchMaxLen), 1, unlimited)
 	check("MAX_SESSIONS", int64(c.MaxSessions), 1, unlimited)

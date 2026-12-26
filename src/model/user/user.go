@@ -68,6 +68,10 @@ type DBUser struct {
 	// Optional numerical code for the user, for example a doctor code.
 	UserCode *int `bson:"user_code"`
 
+	// What the AI should know about the user in a chat, written by themselves. Only for
+	// them, so it isn't in ToProto. Empty if there isn't any.
+	LLMContext string `bson:"llm_context"`
+
 	// Internal string that is used when searching for users.
 	// All the searchable fields concatenated together.
 	// Not directly editable by users, but is automatically updated when any of the searchable items above are changed.
@@ -115,6 +119,9 @@ type DetailsUpdate struct {
 
 	// Blank removes the alias
 	Alias *string
+
+	// Blank removes it
+	LLMContext *string
 }
 
 // GetProblems checks that the fields that will be changed are within their
@@ -132,6 +139,7 @@ func (d *DetailsUpdate) GetProblems(cfg *config.ServerConfig) *genutil.ProblemLi
 	check(genutil.Field_FIRST_NAME, d.FirstName, cfg.FirstNameMaxLen, cfg.FirstNameMinLen, true)
 	check(genutil.Field_LAST_NAME, d.LastName, cfg.LastNameMaxLen, cfg.LastNameMinLen, true)
 	check(genutil.Field_ALIAS, d.Alias, cfg.AliasMaxLen, cfg.AliasMinLen, false)
+	check(genutil.Field_LLM_CONTEXT, d.LLMContext, cfg.LLMContextMaxLen, 1, false)
 
 	if len(problems.Problems) == 0 {
 		return nil

@@ -1,7 +1,9 @@
 package transcription
 
 import (
+	"cmp"
 	"context"
+	"slices"
 
 	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
@@ -26,10 +28,15 @@ type Chunk struct {
 	Text string `bson:"text"`
 }
 
-// User is who started it. Has a copy of the name, like the room.
+// User is who started it, copied from the user
 type User struct {
 	UUID uuid.UUID `bson:"user_uuid"`
-	Name string    `bson:"name"`
+
+	// Unique, and never changes
+	Username string `bson:"username"`
+
+	// Full name. The user can have another one by now.
+	Name string `bson:"name"`
 }
 
 // DBTranscription is how transcriptions are represented in the database. The audio is
@@ -77,16 +84,17 @@ type DBTranscription struct {
 // ToProto converts it to what we send to clients. Without the text.
 func (t *DBTranscription) ToProto() *gentranscription.Transcription {
 	return &gentranscription.Transcription{
-		Uuid:      t.UUID.String(),
-		RoomUuid:  t.RoomUUID.String(),
-		RoomName:  t.RoomName,
-		State:     t.State,
-		StartedBy: t.StartedBy.Name,
-		Started:   t.Started,
-		Stopped:   t.Stopped,
-		LengthMs:  t.LengthMs,
-		ResumedMs: t.ResumedMs,
-		Problem:   t.Problem,
+		Uuid:              t.UUID.String(),
+		RoomUuid:          t.RoomUUID.String(),
+		RoomName:          t.RoomName,
+		State:             t.State,
+		StartedBy:         t.StartedBy.Name,
+		StartedByUsername: t.StartedBy.Username,
+		Started:           t.Started,
+		Stopped:           t.Stopped,
+		LengthMs:          t.LengthMs,
+		ResumedMs:         t.ResumedMs,
+		Problem:           t.Problem,
 	}
 }
 
@@ -119,4 +127,10 @@ func ApplyIndexes(ctx context.Context, db *mongo.Database) {
 		log.Error("Unable to apply transcription indexes. Something may be wrong with the database.")
 		log.Abort("%v", err)
 	}
+}
+
+// InOrder sorts them by when they were said, because they can be out of order around a
+// pause. Doesn't change the original.
+func InOrder(said []Chunk) []Chunk {
+	return slices.SortedStableFunc(slices.Values(said), func(a, b Chunk) int { return cmp.Compare(a.TimeDiffMs, b.TimeDiffMs) })
 }

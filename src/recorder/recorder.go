@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/aiclient"
+	"github.com/clintonveterinaryclinic/transcription-server/src/drafts"
 	"github.com/clintonveterinaryclinic/transcription-server/src/log"
 	"github.com/clintonveterinaryclinic/transcription-server/src/microphoneclient"
 	"github.com/clintonveterinaryclinic/transcription-server/src/model/transcription"
@@ -36,22 +37,17 @@ var retryPeriod = 3 * time.Second
 // How long the last text can take, after a recording is paused or stopped
 var finishTimeout = 30 * time.Second
 
-// live is what is only in memory about a transcription
-type live struct {
-	// What is being said right now. Nil if there isn't anything.
-	draft *gentranscription.TranscriptionChunk
-
-	// Closed when there is a new draft or new text, and then replaced
-	changed chan struct{}
-}
-
 // Recorder keeps the recordings running that are in the database
 type Recorder struct {
 	db    *mongo.Database
 	aiURL string
 
-	mutex sync.Mutex
-	live  map[uuid.UUID]*live
+	// What is being said right now
+	drafts *drafts.Drafts[*gentranscription.TranscriptionChunk]
+
+	// How many runs of each transcription aren't finished yet
+	mutex      sync.Mutex
+	unfinished map[uuid.UUID]int
 }
 
 // New makes a recorder. It does nothing until Run.
@@ -65,7 +61,7 @@ type Recorder struct {
 //
 //   - *Recorder:
 func New(db *mongo.Database, aiURL string) *Recorder {
-	return &Recorder{db: db, aiURL: aiURL, live: map[uuid.UUID]*live{}}
+	return &Recorder{db: db, aiURL: aiURL, drafts: drafts.New[*gentranscription.TranscriptionChunk](), unfinished: map[uuid.UUID]int{}}
 }
 
 // Draft gets what is being said right now in a transcription.
@@ -79,31 +75,33 @@ func New(db *mongo.Database, aiURL string) *Recorder {
 //   - *gentranscription.TranscriptionChunk: Nil if there isn't anything. Don't change it.
 //   - <-chan struct{}: Closed when there is a new draft, or when text was saved
 func (r *Recorder) Draft(transcriptionUUID uuid.UUID) (*gentranscription.TranscriptionChunk, <-chan struct{}) {
-	r.mutex.Lock()
-	defer r.mutex.Unlock()
-	current := r.getLive(transcriptionUUID)
-	return current.draft, current.changed
+	return r.drafts.Get(transcriptionUUID)
 }
 
-// getLive needs the mutex. They are small and there is one for each transcription that
-// was opened since the server started, so they are never removed.
-func (r *Recorder) getLive(transcriptionUUID uuid.UUID) *live {
-	current := r.live[transcriptionUUID]
-	if current == nil {
-		current = &live{changed: make(chan struct{})}
-		r.live[transcriptionUUID] = current
+// IsFinished is if all of the text of a stopped transcription is saved. The last text can
+// come up to finishTimeout after it's stopped.
+//
+// # Parameters
+//
+//   - transcriptionUUID:
+//
+// # Returns
+//
+//   - bool:
+func (r *Recorder) IsFinished(transcriptionUUID uuid.UUID) bool {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	return r.unfinished[transcriptionUUID] == 0
+}
+
+// addUnfinished changes how many runs of a transcription aren't finished yet
+func (r *Recorder) addUnfinished(transcriptionUUID uuid.UUID, number int) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	r.unfinished[transcriptionUUID] += number
+	if r.unfinished[transcriptionUUID] == 0 {
+		delete(r.unfinished, transcriptionUUID)
 	}
-	return current
-}
-
-// setDraft changes the draft, and tells everyone who is watching
-func (r *Recorder) setDraft(transcriptionUUID uuid.UUID, draft *gentranscription.TranscriptionChunk) {
-	r.mutex.Lock()
-	defer r.mutex.Unlock()
-	current := r.getLive(transcriptionUUID)
-	current.draft = draft
-	close(current.changed)
-	current.changed = make(chan struct{})
 }
 
 // run is a part of a recording without pauses
@@ -150,7 +148,11 @@ func (r *Recorder) Run(ctx context.Context) {
 				}
 				runCtx, stop := context.WithCancel(ctx)
 				stops[id] = stop
-				running.Go(func() { r.keepRecording(runCtx, current) })
+				r.addUnfinished(id.transcriptionUUID, 1)
+				running.Go(func() {
+					defer r.addUnfinished(id.transcriptionUUID, -1)
+					r.keepRecording(runCtx, current)
+				})
 			}
 		}
 		wait(ctx)
@@ -248,7 +250,7 @@ func (r *Recorder) record(ctx context.Context, current transcription.DBTranscrip
 	})
 	defer timeout.Stop()
 	transcribing.Wait()
-	r.setDraft(current.UUID, nil)
+	r.drafts.Set(current.UUID, nil)
 	return err
 }
 
@@ -287,7 +289,7 @@ func (r *Recorder) save(ctx context.Context, transcriptionUUID uuid.UUID, respon
 	if response.GetDraft() != nil {
 		draft = &gentranscription.TranscriptionChunk{TimeDiffMs: response.GetDraft().GetStartMs(), Text: response.GetDraft().GetText()}
 	}
-	r.setDraft(transcriptionUUID, draft)
+	r.drafts.Set(transcriptionUUID, draft)
 }
 
 // wait waits for the retryPeriod. Returns false if the context is canceled.

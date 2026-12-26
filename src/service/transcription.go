@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
@@ -81,7 +80,7 @@ func SvcStartRecording(ctx context.Context, db *mongo.Database, dbUser *user.DBU
 		RoomName:   dbRoom.Name,
 		RoomUUID:   dbRoom.UUID,
 		Microphone: *dbRoom.Microphone,
-		StartedBy:  transcription.User{UUID: dbUser.UUID, Name: dbUser.FirstName + " " + dbUser.LastName},
+		StartedBy:  transcription.User{UUID: dbUser.UUID, Username: dbUser.Username, Name: dbUser.FirstName + " " + dbUser.LastName},
 		Started:    now.Unix(),
 		State:      gentranscription.RecordingState_RECORDING,
 		ResumedMs:  new(now.UnixMilli()),
@@ -189,25 +188,7 @@ func SvcWatchTranscription(ctx context.Context, db *mongo.Database, drafts *reco
 		return status.Error(codes.InvalidArgument, "The UUID of the transcription isn't valid")
 	}
 
-	// Whatever ends first stops the rest, and is the reason the client gets
-	watchCtx, stop := context.WithCancelCause(ctx)
-	var sending sync.WaitGroup
-	// Has the newest one that wasn't sent yet
-	states := make(chan *gentranscription.Transcription, 1)
-	started := false
-	stop(watchWhileLoggedIn(watchCtx, db, dbUser, hashedSessionToken, func(current *gentranscription.Transcription) error {
-		select {
-		case <-states:
-		default:
-		}
-		states <- current
-		// It checks everything before the first time, so only send the text after that
-		if !started {
-			started = true
-			sending.Go(func() { stop(sendTranscription(watchCtx, db, drafts, transcriptionUUID, states, send)) })
-		}
-		return nil
-	}, func(ctx context.Context, current *user.DBUser) (*gentranscription.Transcription, error) {
+	return watchText(ctx, db, dbUser, hashedSessionToken, transcription.Collection, func(ctx context.Context, current *user.DBUser) (*gentranscription.Transcription, error) {
 		if !current.HasPrivileges(genuser.Privileges_STAFF) {
 			return nil, status.Error(codes.PermissionDenied, "Only staff, doctors, and admins can do this")
 		}
@@ -219,43 +200,13 @@ func SvcWatchTranscription(ctx context.Context, db *mongo.Database, drafts *reco
 			return nil, status.Error(codes.NotFound, "Transcription not found")
 		}
 		return found.ToProto(), nil
-	}, transcription.Collection))
-	sending.Wait()
-
-	if ctx.Err() != nil {
-		// The client is gone
-		return status.FromContextError(ctx.Err()).Err()
-	}
-	return context.Cause(watchCtx)
-}
-
-// sendTranscription sends the text, and sends what is new every time something changes.
-//
-// # Parameters
-//
-//   - ctx: Cancel it to stop
-//   - db: DB Client
-//   - drafts: Has what is being said right now
-//   - transcriptionUUID:
-//   - states: Gets the transcription every time it changes. Already has the first one.
-//   - send: Sends a response to the client
-//
-// # Returns
-//
-//   - error: Why it ended, safe to send to the client. Never nil.
-func sendTranscription(ctx context.Context, db *mongo.Database, drafts *recorder.Recorder, transcriptionUUID uuid.UUID, states <-chan *gentranscription.Transcription, send func(*gentranscription.WatchTranscriptionResponse) error) error {
-	current := <-states
-	for sent := 0; ; {
+	}, func(ctx context.Context, current *gentranscription.Transcription, sent int) (int, <-chan struct{}, error) {
 		// Before the text, so we can't miss what is saved in between
 		draft, changed := drafts.Draft(transcriptionUUID)
 		chunks, problem := repository.GetChunks(ctx, db, transcriptionUUID, sent)
-		if ctx.Err() != nil {
-			return status.FromContextError(ctx.Err()).Err()
-		}
 		if problem != nil {
-			return status.Error(codes.Unavailable, problem.GetMessage())
+			return 0, nil, status.Error(codes.Unavailable, problem.GetMessage())
 		}
-
 		response := &gentranscription.WatchTranscriptionResponse{Transcription: current, Draft: draft}
 		for _, chunk := range chunks {
 			response.NewChunks = append(response.NewChunks, chunk.ToProto())
@@ -264,16 +215,6 @@ func sendTranscription(ctx context.Context, db *mongo.Database, drafts *recorder
 				response.Draft = nil
 			}
 		}
-		if err := send(response); err != nil {
-			return err
-		}
-		sent += len(chunks)
-
-		select {
-		case <-ctx.Done():
-			return status.FromContextError(ctx.Err()).Err()
-		case current = <-states:
-		case <-changed:
-		}
-	}
+		return len(chunks), changed, send(response)
+	})
 }

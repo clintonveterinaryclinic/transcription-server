@@ -11,9 +11,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	genanalysis "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/analysis/v1"
+	genchat "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/chat/v1"
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
+	gentree "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/tree/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 )
 
@@ -32,6 +35,14 @@ var requirements = []Requirement{
 		genroom.RoomService_DeleteRoom_FullMethodName,
 	),
 	RequireAtLeastStaff(allOf(gentranscription.TranscriptionService_ServiceDesc)),
+	RequireAtLeastStaff(allOf(genchat.ChatService_ServiceDesc)),
+	RequireAtLeastStaff(allOf(genanalysis.AnalysisService_ServiceDesc)),
+	RequireAtLeastDoctor(
+		gentree.TreeService_AddTree_FullMethodName,
+		gentree.TreeService_CopyTree_FullMethodName,
+		gentree.TreeService_EditTree_FullMethodName,
+		gentree.TreeService_DeleteTree_FullMethodName,
+	),
 	RequireAtLeastStaff(
 		genuser.UserService_SearchForUser_FullMethodName,
 		genroom.RoomService_WatchRooms_FullMethodName,

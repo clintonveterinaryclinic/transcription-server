@@ -20,6 +20,9 @@ import (
 // The text can be long, so leave it out if it isn't needed
 var withoutChunks = bson.M{"chunks": 0}
 
+// Mongo wants to know how many to get after skipping some, and this is more than what fits
+const allChunks = 1 << 30
+
 // GetActiveTranscriptions gets every transcription that isn't stopped, without its text.
 //
 // # Parameters
@@ -141,9 +144,7 @@ func FindTranscription(ctx context.Context, db *mongo.Database, transcriptionUUI
 //   - []transcription.Chunk: Empty if there are none, or if it doesn't exist
 //   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
 func GetChunks(ctx context.Context, db *mongo.Database, transcriptionUUID uuid.UUID, skip int) ([]transcription.Chunk, *genutil.Problem) {
-	// Mongo wants to know how many, and this is more than what fits
-	const all = 1 << 30
-	found, problem := findTranscription(ctx, db, transcriptionUUID, bson.M{"chunks": bson.M{"$slice": bson.A{skip, all}}})
+	found, problem := findTranscription(ctx, db, transcriptionUUID, bson.M{"chunks": bson.M{"$slice": bson.A{skip, allChunks}}})
 	if found == nil {
 		return nil, problem
 	}
@@ -303,14 +304,35 @@ func SetRecordingProblem(ctx context.Context, db *mongo.Database, transcriptionU
 //
 //   - iter.Seq2[[]transcription.DBTranscription, *genutil.Problem]: Without their text. If there is a problem, then it's the last thing you get.
 func WatchActiveTranscriptions(ctx context.Context, db *mongo.Database) iter.Seq2[[]transcription.DBTranscription, *genutil.Problem] {
-	return func(yield func([]transcription.DBTranscription, *genutil.Problem) bool) {
-		stream, err := db.Collection(transcription.Collection).Watch(ctx, mongo.Pipeline{{{Key: "$match", Value: bson.M{"$or": bson.A{
+	return watchStates(ctx, db, transcription.Collection, "Unable to watch the transcriptions", func() ([]transcription.DBTranscription, *genutil.Problem) {
+		return GetActiveTranscriptions(ctx, db)
+	})
+}
+
+// watchStates gets something, and then again every time that a document is added, deleted,
+// or its state changes.
+//
+// # Parameters
+//
+//   - ctx: Cancel it to stop watching
+//   - db: DB Client
+//   - collection: The one to watch
+//   - message: For the problem if it doesn't work
+//   - get:
+//
+// # Returns
+//
+//   - iter.Seq2[T, *genutil.Problem]: If there is a problem, then it's the last thing you get
+func watchStates[T any](ctx context.Context, db *mongo.Database, collection, message string, get func() (T, *genutil.Problem)) iter.Seq2[T, *genutil.Problem] {
+	return func(yield func(T, *genutil.Problem) bool) {
+		var none T
+		stream, err := db.Collection(collection).Watch(ctx, mongo.Pipeline{{{Key: "$match", Value: bson.M{"$or": bson.A{
 			bson.M{"operationType": bson.M{"$ne": "update"}},
 			bson.M{"updateDescription.updatedFields.state": bson.M{"$exists": true}},
 		}}}}})
 		if err != nil {
 			if ctx.Err() == nil {
-				yield(nil, makeServerProblem("Unable to watch the transcriptions", err))
+				yield(none, makeServerProblem(message, err))
 			}
 			return
 		}
@@ -320,8 +342,8 @@ func WatchActiveTranscriptions(ctx context.Context, db *mongo.Database) iter.Seq
 		// Get them after the stream was opened, so we can't miss a change that
 		// happens in between
 		for {
-			active, problem := GetActiveTranscriptions(ctx, db)
-			if ctx.Err() != nil || !yield(active, problem) || problem != nil {
+			current, problem := get()
+			if ctx.Err() != nil || !yield(current, problem) || problem != nil {
 				return
 			}
 			if !stream.Next(ctx) {
@@ -329,7 +351,7 @@ func WatchActiveTranscriptions(ctx context.Context, db *mongo.Database) iter.Seq
 			}
 		}
 		if ctx.Err() == nil {
-			yield(nil, makeServerProblem("Unable to watch the transcriptions", stream.Err()))
+			yield(none, makeServerProblem(message, stream.Err()))
 		}
 	}
 }

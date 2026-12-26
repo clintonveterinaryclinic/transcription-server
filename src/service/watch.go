@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/clintonveterinaryclinic/transcription-server/src/config"
@@ -98,7 +99,7 @@ func makeSessionsResponse(sessions []user.Session) *genauth.GetSessionsResponse 
 //   - error: Why the stream ended, safe to send to the client. Never nil.
 func SvcWatchMyDetails(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken string, send func(*genuser.WatchMyDetailsResponse) error) error {
 	return watchWhileLoggedIn(ctx, db, dbUser, hashedSessionToken, send, func(_ context.Context, current *user.DBUser) (*genuser.WatchMyDetailsResponse, error) {
-		return &genuser.WatchMyDetailsResponse{Details: current.ToProto()}, nil
+		return &genuser.WatchMyDetailsResponse{Details: current.ToProto(), LlmContext: current.LLMContext}, nil
 	})
 }
 
@@ -171,4 +172,70 @@ func watchWhileLoggedIn[T proto.Message](ctx context.Context, db *mongo.Database
 	}
 	// The client is gone
 	return status.FromContextError(ctx.Err()).Err()
+}
+
+// watchText sends something with text that is added to, and sends what is new every time
+// that it changes. Blocks until the stream ends.
+//
+// # Parameters
+//
+//   - ctx: Context of the stream
+//   - db: DB Client
+//   - dbUser: The user who made the request
+//   - hashedSessionToken: Hash of the session token the request was made with
+//   - collection: What it's in
+//   - find: Gets it as it is now, without its text. Also checks that the user can still see it. An error ends the stream, so it has to be safe to send to the client.
+//   - sendNew: Sends it, and the text after what was already sent. Gets how many chunks that is. Returns how many it sent, and what is closed when there is a new draft. Never called more than once at a time.
+//
+// # Returns
+//
+//   - error: Why the stream ended, safe to send to the client. Never nil.
+func watchText[T proto.Message](ctx context.Context, db *mongo.Database, dbUser *user.DBUser, hashedSessionToken, collection string, find func(context.Context, *user.DBUser) (T, error), sendNew func(ctx context.Context, current T, sent int) (int, <-chan struct{}, error)) error {
+	// Whatever ends first stops the rest, and is the reason the client gets
+	watchCtx, stop := context.WithCancelCause(ctx)
+	var sending sync.WaitGroup
+	// Has the newest one that wasn't sent yet
+	states := make(chan T, 1)
+	sendAll := func() error {
+		current := <-states
+		for sent := 0; ; {
+			added, changed, err := sendNew(watchCtx, current, sent)
+			if watchCtx.Err() != nil {
+				return status.FromContextError(watchCtx.Err()).Err()
+			}
+			if err != nil {
+				return err
+			}
+			sent += added
+
+			select {
+			case <-watchCtx.Done():
+				return status.FromContextError(watchCtx.Err()).Err()
+			case current = <-states:
+			case <-changed:
+			}
+		}
+	}
+
+	started := false
+	stop(watchWhileLoggedIn(watchCtx, db, dbUser, hashedSessionToken, func(current T) error {
+		select {
+		case <-states:
+		default:
+		}
+		states <- current
+		// It checks everything before the first time, so only send the text after that
+		if !started {
+			started = true
+			sending.Go(func() { stop(sendAll()) })
+		}
+		return nil
+	}, find, collection))
+	sending.Wait()
+
+	if ctx.Err() != nil {
+		// The client is gone
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	return context.Cause(watchCtx)
 }

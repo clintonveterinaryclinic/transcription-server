@@ -335,6 +335,9 @@ func UpdateUserDetails(ctx context.Context, db *mongo.Database, userUUID uuid.UU
 			}
 			changes["alias"] = current.Alias
 		}
+		if update.LLMContext != nil {
+			changes["llm_context"] = *update.LLMContext
+		}
 		if len(changes) == 0 {
 			return current, nil
 		}

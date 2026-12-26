@@ -98,7 +98,7 @@ func SvcUpdateUser(ctx context.Context, db *mongo.Database, admin *user.DBUser, 
 		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: makeUserProblemList(problem)}}
 	}
 
-	updated, problems := updateDetails(ctx, db, userUUID, req.FirstName, req.LastName, req.Alias)
+	updated, problems := updateDetails(ctx, db, userUUID, user.DetailsUpdate{FirstName: req.FirstName, LastName: req.LastName, Alias: req.Alias})
 	if problems != nil {
 		return &genuser.UpdateUserResponse{Result: &genuser.UpdateUserResponse_Problems{Problems: addUserUUIDField(problems)}}
 	}

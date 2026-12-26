@@ -14,11 +14,14 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
+	genanalysis "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/analysis/v1"
 	genauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/auth/v1"
+	genchat "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/chat/v1"
 	genmicrophone "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/microphone/v1"
 	gennoauth "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/noauth/v1"
 	genroom "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/room/v1"
 	gentranscription "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/transcription/v1"
+	gentree "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/tree/v1"
 	genuser "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/user/v1"
 	genutil "github.com/clintonveterinaryclinic/transcription-server/src/generated/cvc/transcription/util"
 )
@@ -62,6 +65,24 @@ var wantPrivileges = map[string][]genuser.Privileges{
 	gentranscription.TranscriptionService_StopRecording_FullMethodName:      atLeast(genuser.Privileges_STAFF),
 	gentranscription.TranscriptionService_GetTranscriptions_FullMethodName:  atLeast(genuser.Privileges_STAFF),
 	gentranscription.TranscriptionService_WatchTranscription_FullMethodName: atLeast(genuser.Privileges_STAFF),
+
+	genchat.ChatService_StartChat_FullMethodName:   atLeast(genuser.Privileges_STAFF),
+	genchat.ChatService_SendMessage_FullMethodName: atLeast(genuser.Privileges_STAFF),
+	genchat.ChatService_RetryAnswer_FullMethodName: atLeast(genuser.Privileges_STAFF),
+	genchat.ChatService_GetChats_FullMethodName:    atLeast(genuser.Privileges_STAFF),
+	genchat.ChatService_WatchChat_FullMethodName:   atLeast(genuser.Privileges_STAFF),
+
+	genanalysis.AnalysisService_StartAnalysis_FullMethodName: atLeast(genuser.Privileges_STAFF),
+	genanalysis.AnalysisService_RetryAnalysis_FullMethodName: atLeast(genuser.Privileges_STAFF),
+	genanalysis.AnalysisService_GetAnalyses_FullMethodName:   atLeast(genuser.Privileges_STAFF),
+	genanalysis.AnalysisService_WatchAnalysis_FullMethodName: atLeast(genuser.Privileges_STAFF),
+
+	gentree.TreeService_WatchTrees_FullMethodName: atLeast(genuser.Privileges_NONE),
+	gentree.TreeService_GetTree_FullMethodName:    atLeast(genuser.Privileges_NONE),
+	gentree.TreeService_AddTree_FullMethodName:    atLeast(genuser.Privileges_DOCTOR),
+	gentree.TreeService_CopyTree_FullMethodName:   atLeast(genuser.Privileges_DOCTOR),
+	gentree.TreeService_EditTree_FullMethodName:   atLeast(genuser.Privileges_DOCTOR),
+	gentree.TreeService_DeleteTree_FullMethodName: atLeast(genuser.Privileges_DOCTOR),
 
 	genuser.UserAdmin_SearchForUser_FullMethodName:         atLeast(genuser.Privileges_ADMIN),
 	genuser.UserAdmin_RegisterUser_FullMethodName:          atLeast(genuser.Privileges_ADMIN),

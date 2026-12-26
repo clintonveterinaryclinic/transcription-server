@@ -79,7 +79,7 @@ func TestChangeRecording(t *testing.T) {
 
 	first, problem := start(exam)
 	check("start", problem, "")
-	if first.RoomName != "Exam 1" || first.StartedBy.Name != "Thomas Anderson" || first.State != recording || first.ResumedMs == nil {
+	if first.RoomName != "Exam 1" || first.StartedBy.Name != "Thomas Anderson" || first.ToProto().StartedByUsername != "neo" || first.State != recording || first.ResumedMs == nil {
 		t.Errorf("started %+v", first)
 	}
 	_, problem = start(exam)

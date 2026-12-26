@@ -1,7 +1,7 @@
 # Transcription Server
 Server for interacting with users and coordinating recordings and transcriptions. Written in Go, using gRPC and MongoDB.
 
-It records what is said in a room as text. The microphones are on [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone) servers, and [transcription-ai](https://github.com/clintonveterinaryclinic/transcription-ai) turns the speech into text.
+It records what is said in a room as text. The microphones are on [transcription-microphone](https://github.com/clintonveterinaryclinic/transcription-microphone) servers, and [transcription-ai](https://github.com/clintonveterinaryclinic/transcription-ai) turns the speech into text. Users can ask an AI about it in a chat.
 
 - [Getting started](#getting-started)
 - [Project layout](#project-layout)
@@ -10,6 +10,10 @@ It records what is said in a room as text. The microphones are on [transcription
 - [Rooms](#rooms)
 - [Microphone servers](#microphone-servers)
 - [Recording](#recording)
+- [Chats](#chats)
+- [Question trees](#question-trees)
+- [Analyses](#analyses)
+- [Planned](#planned)
 - [Sessions](#sessions)
 - [Streams](#streams)
 - [Errors](#errors)
@@ -46,7 +50,11 @@ Servers that start at the same time make the admin together, as long as they hav
 | `src/model` | What is stored in the database, and how types like enums are stored |
 | `src/microphoneclient` | Stays connected to the microphone servers, and sends them requests |
 | `src/recorder` | Records the rooms that should be recording, and saves the text |
-| `src/aiclient` | Sends audio to `transcription-ai`, and gets the text |
+| `src/answerer` | Gets the answers for the chats that need one, and saves them |
+| `src/analyzer` | Gets the answers for the analyses that are running, and saves them |
+| `src/jobs` | Does what is waiting in the database, and tries again if it fails. For chats and analyses. |
+| `src/drafts` | Keeps text in memory that isn't finished yet |
+| `src/aiclient` | Sends audio, chats, and questions to `transcription-ai`, and gets the text and answers |
 | `src/mongowrap` | Connects to MongoDB |
 | `src/mongotest` | Makes databases for tests |
 | `src/microphonetest`, `src/aitest` | A fake microphone server and a fake `transcription-ai` for tests |
@@ -67,7 +75,7 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `LogoutSomewhere` | Logged in | Ends one of your sessions by its UUID |
 | | `LogoutEverywhere` | Logged in | Ends all of your sessions |
 | `UserService` | `WatchMyDetails` | Logged in | Streams your details |
-| | `UpdateMyDetails` | Logged in | Changes your first name, last name, or alias |
+| | `UpdateMyDetails` | Logged in | Changes your first name, last name, alias, or [LLM context](#llm-context) |
 | | `SearchForUser` | `STAFF` and up | Finds active users. Admins find users in every state. |
 | `UserAdmin` | `SearchForUser` | `ADMIN` | Finds users in every state |
 | | `RegisterUser` | `ADMIN` | Adds a new user, who can log in right away |
@@ -86,6 +94,21 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `StopRecording` | `STAFF` and up | Ends a recording |
 | | `GetTranscriptions` | `STAFF` and up | The transcriptions that were started last, 50 at a time |
 | | `WatchTranscription` | `STAFF` and up | Streams the text of a transcription, live |
+| `ChatService` | `StartChat` | `STAFF` and up | Starts a chat about a transcription, with the first message |
+| | `SendMessage` | `STAFF` and up | Sends another message in your own chat |
+| | `RetryAnswer` | `STAFF` and up | Asks for an answer again, after the AI gave up |
+| | `GetChats` | `STAFF` and up | Your chats that changed last, 50 at a time. Admins can get the ones of everyone. |
+| | `WatchChat` | `STAFF` and up | Streams one of your chats, live. Admins can watch all of them. |
+| `TreeService` | `WatchTrees` | Logged in | Streams the question trees of everyone, without their questions |
+| | `GetTree` | Logged in | A question tree with its questions |
+| | `AddTree` | `DOCTOR` and up | Adds a question tree to your library |
+| | `CopyTree` | `DOCTOR` and up | Copies a question tree of anyone to your library |
+| | `EditTree` | `DOCTOR` and up | Changes your own question tree |
+| | `DeleteTree` | `DOCTOR` and up | Deletes your own question tree |
+| `AnalysisService` | `StartAnalysis` | `STAFF` and up | Starts answering the questions of a tree from a transcription |
+| | `RetryAnalysis` | `STAFF` and up | Starts an analysis again, after the AI gave up |
+| | `GetAnalyses` | `STAFF` and up | The analyses of a transcription, without their questions |
+| | `WatchAnalysis` | `STAFF` and up | Streams an analysis, live |
 | `MicrophoneAdmin` | `WatchMicrophoneServers` | `ADMIN` | Streams every microphone server, with its microphones and if it's online |
 | | `AddMicrophoneServer` | `ADMIN` | Adds a microphone server |
 | | `EditMicrophoneServer` | `ADMIN` | Changes the name or URL of a microphone server |
@@ -93,9 +116,9 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `UpdateMicrophoneSettings` | `ADMIN` | Changes the gain, high pass, or low pass of a microphone |
 | | `StreamAudio` | `ADMIN` | Streams the audio of a microphone, to listen to it |
 
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchMicrophoneServers`, and `StreamAudio` are server streams, everything else is unary. All of them have a request in Bruno.
 
-Update and edit requests only change the fields that are sent. Sending a blank alias, or an empty microphone for a room, removes it.
+Update and edit requests only change the fields that are sent. Sending a blank alias, LLM context, or description of a tree, or an empty microphone for a room, removes it.
 
 ## Users
 **Username:** Unique, and can't be changed. Saved trimmed and in lowercase, so logging in isn't case sensitive.
@@ -174,7 +197,7 @@ Transcriptions have their own collection:
 | `_id` | UUID, generated when it's started |
 | `room_name` | Human readable name of the room, copied when it's started |
 | `room_uuid`, `microphone` | The room, which may be deleted by now, and the microphone it had |
-| `started_by` | UUID and full name of the user who started it |
+| `started_by` | UUID, username, and full name of the user who started it. The username is unique and never changes, the name is what it was then. |
 | `started`, `stopped` | Unix timestamps in seconds |
 | `state` | `RECORDING`, `PAUSED`, or `STOPPED` |
 | `length_ms`, `resumed_ms` | How long it was recording before it was last resumed, and when that was. Pauses don't count. |
@@ -191,6 +214,110 @@ Transcriptions have their own collection:
 - **One server:** Only run one of this server on a database. A second one would record everything twice, and drafts are only on the server that made them.
 
 `transcription-ai` has no login and nothing is encrypted by itself, so only this server should be able to connect to it. `AI_URL` can be `https`, the same as the [microphone servers](#microphone-servers).
+
+## Chats
+Everyone from staff up can ask an LLM about a transcription. **The answers can be wrong**, so clients have to tell the user. What is in a chat is never logged.
+
+Every chat is a document in the `conversations` collection:
+| Field | Purpose |
+| --- | --- |
+| `_id` | UUID, generated when it's started |
+| `user_uuid`, `username` | The owner. The username is copied, it's unique and never changes. |
+| `transcription_uuid`, `room_name` | The transcription it's about, and a copy of the name of its room |
+| `title` | The start of the first message, at most 80 characters |
+| `created`, `updated` | Unix timestamps in seconds. Updated is when the last message or answer was added. |
+| `state` | `ANSWERING` until there is an answer, and then `READY` |
+| `turn` | How many times the AI was asked for an answer. An answer is only saved if this is still the same, so a message never gets two. |
+| `problem` | Why there is no answer to the last message |
+| `chunks` | The conversation. Each one has an `actor`, which is `USER`, `CONTEXT`, or `AI`, its `text`, and its `time`. Only added to. |
+
+**Starting:** Only after the recording was stopped, and all of its text is saved. That can take up to 30 seconds. The chat starts with `CONTEXT`: the whole transcription, with the time of every line, and the LLM context of the user if they have one. Both are copied, so changing them later doesn't change old chats. After that comes the first message.
+
+**Who can see it:** Users only see their own chats. Admins can read all of them, but only the owner can send messages. For everyone else, the chat doesn't exist.
+
+**How it works:** Requests only change the database. `Answerer` in `src/answerer` watches the collection, and sends every chat that is `ANSWERING` to `transcription-ai`, which gets all of it every time. So the answer is finished and saved when the app is closed, and asked again after this server restarts.
+
+- **Drafts:** What there is of an answer is only kept in memory, and sent to everyone who watches at most 10 times a second. It's saved when it's complete.
+- **Problems:** If it doesn't work, it tries again every 3 seconds, and `problem` says why. After 5 times it gives up: the chat is `READY` again, but still has its `problem`. If the chat is too long for the model, it gives up right away. The user can use `RetryAnswer`, or send something else.
+- **Waiting:** An answer can take 10 minutes, with the time that it waits for other chats. After that it counts as a problem.
+- **One at a time:** A message can't be sent while the AI is still answering in that chat.
+
+### LLM context
+What users want the AI to know about themselves, like what they do or how they like their notes. They write it with `UpdateMyDetails`, and it's saved as `llm_context` in their user. Only used for chats that are started after that.
+
+It isn't in `User`, because others can search for those. Only `WatchMyDetails` sends it. Admins can read it in the chats of that user.
+
+## Question trees
+The questions of an exam, for [answering them](#analyses) from a transcription. Every user has their own library of them. Everyone who is logged in can see all of them. Doctors and up can make their own, and copy the ones of others to change them. Only the owner can change or delete a tree, so admins can't either.
+
+Every tree is a document in the `question_trees` collection:
+| Field | Purpose |
+| --- | --- |
+| `_id` | UUID, generated when it's added |
+| `owner_uuid`, `owner_username` | Whose library it's in. The username is copied, it's unique and never changes. |
+| `name` | Human readable. Doesn't have to be unique. |
+| `description` | Optional |
+| `updated` | Unix timestamp in seconds of the last change |
+| `is_favorite` | If the owner wants it to be first. Others don't get to see it, and changing it doesn't change `updated`. |
+| `question_count` | How many questions it has, so the list doesn't need to read them |
+| `questions` | The tree |
+
+Questions and options take turns:
+- A **question** has a `text`, and a list of `options`. One of them is picked. Without options it's an open question, that gets an answer in words.
+- An **option** has a `text`, and a list of `questions` that are only asked if it's picked.
+- **`not_mentioned`** is a list of questions that are only asked if the answer wasn't mentioned, so none of the options is picked.
+- **Yes or no** is a question with the options `Yes` and `No`. The app doesn't use `not_mentioned` for those.
+
+```
+What kind of animal is it?
+├── Dog
+│   └── Was it walked today?
+│       ├── Yes
+│       └── No
+├── Cat
+│   └── Does it go outside?
+│       ├── Yes
+│       └── No
+├── Something else
+│   └── What is it?
+└── (not mentioned)
+    └── What is the name of the animal?
+What was the weight?
+```
+A question has 2 to 20 options or none, and they have to be different. There can be 500 questions in a tree, and 10 levels of them. The limits are in `src/model/tree/tree.go`. That something wasn't mentioned is always possible, so it doesn't need an option. Something that isn't in the list does, like "Something else".
+
+- **Favorites** are only for your own trees. To have one of someone else as a favorite, copy it first.
+- **Copies** are separate. Changing or deleting the original doesn't change them.
+- **Lower privileges:** Someone who is no longer a doctor keeps their trees, but can't change them anymore. Others can still copy them.
+- **Two devices:** If the owner changes the same tree on two devices, the last one to save wins.
+
+## Analyses
+Everyone from staff up can have the questions of a tree answered from a transcription. The goal is to write medical notes faster. **The answers can be wrong**, so clients have to tell the user. What was said, asked, or answered is never logged.
+
+Every analysis is a document in the `analyses` collection:
+| Field | Purpose |
+| --- | --- |
+| `_id` | UUID, generated when it's started |
+| `user_uuid`, `username` | Who started it. Everyone from staff up can see it, like the transcription itself. |
+| `transcription_uuid` | What it's about |
+| `tree_uuid`, `tree_name`, `questions` | A copy of the tree, so changing or deleting the tree doesn't change the analysis |
+| `created` | Unix timestamp in seconds |
+| `state` | `RUNNING`, `DONE`, or `FAILED` |
+| `turn` | How many times it was started. Answers are only saved if this is still the same. |
+| `problem` | Why it doesn't go on. Empty if nothing is wrong. |
+| `answers` | By the number of the question in the tree, from top to bottom. Each one has the index of an `option`, or a `text`. With neither, it wasn't mentioned. `confidence` is how sure the AI is, from 0 to 1, and only for questions with options. |
+
+**Starting:** Only after the recording was stopped and all of its text is saved, the same as for [chats](#chats).
+
+**How it works:** Requests only change the database. `src/analyzer` watches the collection, and sends every analysis that is `RUNNING` to `transcription-ai`. That one asks as much as possible at once, and sends every answer as soon as it's there. They are saved right away.
+
+- **Follow-ups:** `WatchAnalysis` only sends questions that apply. A question that follows an option is added when that option is picked.
+- **Problems:** The same as for chats. It tries again every 3 seconds, and after 5 times it's `FAILED`. Anyone from staff up can start it again with `RetryAnalysis`.
+- **Waiting:** Transcribing goes first, so an analysis can take longer while rooms are recorded. After an hour it counts as a problem.
+- **Restarts:** Analyses that are `RUNNING` start again after the server restarts.
+
+## Planned
+Sending the answers to the medical notes server. What it needs isn't decided yet.
 
 ## Sessions
 Logging in returns a session token. Send it in the `x-session-token` metadata of every request, except the ones in `NoAuth` and `GetVersion`.
@@ -220,6 +347,14 @@ var requirements = []Requirement{
 		genroom.RoomService_EditRoom_FullMethodName,
 		genroom.RoomService_DeleteRoom_FullMethodName,
 	),
+	RequireAtLeastStaff(allOf(gentranscription.TranscriptionService_ServiceDesc)),
+	RequireAtLeastStaff(allOf(genchat.ChatService_ServiceDesc)),
+	RequireAtLeastDoctor(
+		gentree.TreeService_AddTree_FullMethodName,
+		gentree.TreeService_CopyTree_FullMethodName,
+		gentree.TreeService_EditTree_FullMethodName,
+		gentree.TreeService_DeleteTree_FullMethodName,
+	),
 	RequireAtLeastStaff(
 		genuser.UserService_SearchForUser_FullMethodName,
 		genroom.RoomService_WatchRooms_FullMethodName,
@@ -230,15 +365,15 @@ var requirements = []Requirement{
 - **`RequireStaff`** only allows staff, and refuses doctors and admins. There is one for `Staff`, `Doctor`, and `Admin`.
 - `allOf` is every request of a service, including ones that are added later.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchMicrophoneServers`, and `StreamAudio` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for the last three also to the rooms, transcriptions, or microphone servers. `WatchTranscription` only sends the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, and `WatchMicrophoneServers` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and for the last six also to the rooms, transcriptions, chats, question trees, analyses, or microphone servers. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
 
 - **Ending:** The interceptor only checks the session when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires.
 - **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
 - **Order of sessions:** The ones that expire first are at the top, then sorted by UUID.
-- **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session, and only needs one change stream for everything.
+- **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session, and only needs one change stream for everything. For text that is added to, use `watchText`.
 - **Limit:** All users together can have `MAX_OPEN_STREAMS` open, and someone who listens to a microphone counts too. Every stream has one change stream. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
 
 ## Errors
@@ -252,8 +387,8 @@ Most problems are sent in the response as a `Problem`, from `util/problem.proto`
 | Type | Meaning |
 | --- | --- |
 | `INVALID_INPUT` | A field is missing or isn't allowed, or the username, user code, or password is wrong |
-| `NOT_FOUND` | The user, session, room, microphone, or microphone server doesn't exist |
-| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the user is locked out, or the microphone server is offline. |
+| `NOT_FOUND` | The user, session, room, transcription, chat, question tree, analysis, microphone, or microphone server doesn't exist. Also for a chat of someone else. |
+| `UNAVAILABLE` | The request was fine, but it can't be done. For example, the username is taken, the question tree belongs to someone else, or the microphone server is offline. |
 | `SERVER_ERROR` | Something is wrong on our side, usually the database. Never has a field. |
 
 ### Fields
@@ -271,8 +406,8 @@ Requests that are refused, streams that end, and searches that fail return a gRP
 | `Unauthenticated` | The session token is missing, wrong, or expired. Log in again. |
 | `PermissionDenied` | The user doesn't have the privileges for this |
 | `ResourceExhausted` | Too many open streams, here or on the microphone server |
-| `InvalidArgument` | The search is too long, or a UUID in `StreamAudio` isn't valid |
-| `NotFound` | Only for `StreamAudio`. The microphone server doesn't exist or was deleted, or the microphone isn't plugged in. |
+| `InvalidArgument` | The search is too long, or a UUID in `StreamAudio`, `WatchTranscription`, `WatchChat`, or `WatchAnalysis` isn't valid |
+| `NotFound` | For `StreamAudio`: the microphone server doesn't exist or was deleted, or the microphone isn't plugged in. For `WatchTranscription`, `WatchChat`, and `WatchAnalysis`: it doesn't exist, or it's a chat of someone else. |
 | `Unavailable` | The database had a problem. The session may still be valid, so try again later. For `StreamAudio`, also that the microphone server is offline, the microphone can't be used, or the client is too slow. |
 
 Database errors, and errors from the connection to a microphone server, are only logged and never sent to the client.
@@ -283,6 +418,9 @@ Database errors, and errors from the connection to a microphone server, are only
 | `users` | Users, with their sessions |
 | `rooms` | Rooms, and which microphone each one uses |
 | `transcriptions` | What was said in the rooms, see [Recording](#recording) |
+| `conversations` | Chats about the transcriptions, see [Chats](#chats) |
+| `question_trees` | The libraries of [question trees](#question-trees). Has an index on `owner_uuid`. |
+| `analyses` | Answers to the questions of a tree, see [Analyses](#analyses) |
 | `microphone_servers` | Microphone servers, with the microphones that were available the last time they sent them |
 
 The indexes are made when the server starts.
@@ -327,6 +465,11 @@ The server checks them when it starts, and stops if a number is out of range. Ne
 | `PASSWORD_MIN_LEN`, `PASSWORD_MAX_LEN` | 8, 32 | Length of passwords. bcrypt can't do more than 72. |
 | `ROOM_NAME_MIN_LEN`, `ROOM_NAME_MAX_LEN` | 1, 32 | Length of room names |
 | `MICROPHONE_SERVER_NAME_MIN_LEN`, `MICROPHONE_SERVER_NAME_MAX_LEN` | 1, 32 | Length of the names of microphone servers |
+| `CHAT_MESSAGE_MAX_LEN` | 4000 | Longest message in a chat, in characters. At most 100,000. |
+| `LLM_CONTEXT_MAX_LEN` | 2000 | Longest [LLM context](#llm-context) of a user, in characters. At most 100,000. |
+| `TREE_NAME_MAX_LEN` | 64 | Longest name of a [question tree](#question-trees), in characters. At most 1000. |
+| `TREE_DESCRIPTION_MAX_LEN` | 500 | Longest description of a question tree, in characters. At most 1000. |
+| `TREE_QUESTION_MAX_LEN` | 200 | Longest question or option in a tree, in characters. At most 1000. |
 | `USER_CODE_MIN`, `USER_CODE_MAX` | 1, 9999 | Range of user codes |
 | `USER_SEARCH_MAX_RESULTS` | 50 | Max number of users a search returns |
 | `USER_SEARCH_MAX_LEN` | 100 | Longest search that is allowed, in characters |
@@ -373,7 +516,7 @@ Run these in a dev container terminal, with the databases started:
 set -a; . local-dev/env/common.env; . local-dev/env/server/server.env; . local-dev/env/server/db.env; set +a
 go test ./...
 ```
-The repository, login, admin, search, room, recording, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+The repository, login, admin, search, room, recording, chat, question tree, analysis, microphone server, and listening tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request and who can use it. It fails if a request is missing, so a new one can't be left open by accident.
 
@@ -401,4 +544,6 @@ Requests need a session unless you add them to `isPublic`. Everyone who is logge
 - The last admin can disable themselves. That can only be undone in the database.
 - One user can use up all the open streams. There is no limit per user.
 - The user code can't be changed after registering, except in the database.
-- Transcriptions can't be deleted, except in the database.
+- Transcriptions, chats, and analyses can't be deleted, except in the database.
+- Admins can read every chat, and users aren't told when they do.
+- A chat always sends everything to the LLM. If the transcription is too long for the model, there can't be a chat about it.
