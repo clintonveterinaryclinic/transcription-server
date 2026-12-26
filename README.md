@@ -489,6 +489,14 @@ go run .
 ```
 Stop the dev container first, because it uses port 8081 too. Don't use this in production: if another member of the replica set becomes the primary, the server won't follow it.
 
+## Building
+```
+./build.sh
+```
+This makes one file that doesn't need anything else: `dist/transcription-server`. It only needs Docker, and works on any Linux. For another kind of processor than the one of this computer, add `amd64` or `arm64`. The version of the server is the git tag or commit.
+
+It gets its settings from environment variables, like in development. See [Deploying](#deploying) before using it.
+
 ## Deploying
 The server doesn't encrypt anything. Without TLS, anyone on the network can read passwords and session tokens. **Don't use it outside of development until all of these are true:**
 - [ ] A proxy that supports gRPC, like [Caddy](#caddy) or nginx, is in front of the server and does the TLS.

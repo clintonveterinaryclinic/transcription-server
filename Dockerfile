@@ -1,4 +1,5 @@
-FROM    golang:1.27.4-alpine3.24 AS build
+# Always runs on the processor of this computer, Go can build for other ones
+FROM    --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24 AS build
 WORKDIR /build
 COPY    .   .
 
@@ -14,9 +15,14 @@ RUN     ./.devcontainer/install-proto-plugins.sh && \
 
 # Compile project
 ARG     VERSION=dev
-RUN     CGO_ENABLED=0 go build \
+ARG     TARGETARCH
+RUN     CGO_ENABLED=0 GOARCH=${TARGETARCH} go build \
             -ldflags "-X ${GO_MODULE}/src/grpc/version.version=${VERSION}" \
             -o /app .
+
+# Only the file, for build.sh
+FROM    scratch AS binary
+COPY    --from=build /app /transcription-server
 
 # Actual image
 FROM    alpine:3.24

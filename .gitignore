@@ -2,3 +2,6 @@ src/generated
 
 # Golang stuff
 __debug_bin*
+
+# From build.sh
+/dist
