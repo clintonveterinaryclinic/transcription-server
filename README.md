@@ -61,7 +61,6 @@ Servers that start at the same time make the admin together, as long as they hav
 | `src/microphonetest`, `src/aitest` | A fake microphone server and a fake `transcription-ai` for tests |
 | `src/util` | Passwords, random strings, and input validation |
 | `src/log` | Logging |
-| `cmd/fakemicrophone` | [Plays files as microphones](#fake-microphones-for-demos), for demos |
 | `src/generated` | Generated from the protos. Not committed, don't edit it. |
 
 A request goes through the interceptors, then `grpc`, `service`, and `repository`.
@@ -174,6 +173,8 @@ Computers with microphones, that run [transcription-microphone](https://github.c
 | `microphones` | The ones that were available the last time it sent them, each with a `microphone_uuid`, `port`, `name`, and `settings`. Replaced as a whole every time. |
 | `online` | If this server is connected to it right now |
 
+For demos, [transcription-fake-microphone](https://github.com/clintonveterinaryclinic/transcription-fake-microphone) plays audio files instead.
+
 Clients never connect to a microphone server themselves. Admins use `MicrophoneAdmin`, and this server passes it on.
 
 **Connecting:** `KeepConnected` in `src/microphoneclient` watches the collection, so it notices by itself when one is added, changed, or deleted. Requests only change the database.
@@ -188,17 +189,6 @@ Clients never connect to a microphone server themselves. Admins use `MicrophoneA
 Services in `backend` are never registered here. `TestBackendIsSeparate` in `main_test.go` checks that.
 
 The UUID of a microphone is made from the port it's plugged into, so a broken one can be replaced without changing the room.
-
-### Fake microphones for demos
-`cmd/fakemicrophone` is a microphone server without microphones. Every audio or video file in a directory is one, with the name of the file. It needs `ffmpeg`, and the [generated code](#getting-started).
-```
-go run ./cmd/fakemicrophone ~/demo
-```
-Then add `http://localhost:8082` as a microphone server in the app, and pick the file as the microphone of a room. If this server runs in a dev container, use `-address :8082` and the address of your computer. Everyone on the network can connect to it then.
-
-- **Playing:** The file plays while the room is recorded, at normal speed. It waits while the recording is paused. After the end it's silent, and the next recording starts over.
-- **Stopping before the end:** The next recording goes on from there. Press Enter in the terminal to start over.
-- **Files:** You can add and remove them while it's running. A room keeps its microphone as long as the file has the same name.
 
 ### Listening
 `StreamAudio` lets an admin listen to a microphone. Every listener gets their own connection to the microphone server, which is closed as soon as they stop. The audio isn't changed or saved here.
