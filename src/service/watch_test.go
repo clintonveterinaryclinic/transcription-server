@@ -13,29 +13,32 @@ import (
 // the session token "token"
 var withToken = user.Credential{HashedSessionToken: "token"}
 
-// TestMakeSessionsResponse checks the order of the sessions, and that expired ones
-// are left out
+// TestMakeSessions checks the order of the sessions, that expired ones are left out, and
+// that only the right one is marked
 //
 // # Parameters
 //
 //   - t:
-func TestMakeSessionsResponse(t *testing.T) {
+func TestMakeSessions(t *testing.T) {
 	now := time.Now().Unix()
 	session := func(name, id string, expiresIn int64) user.Session {
 		return user.Session{DeviceName: name, UUID: uuid.MustParse(id + "0000000-0000-0000-0000-000000000000"), Expiration: now + expiresIn}
 	}
-	response := makeSessionsResponse([]user.Session{
+	sessions := makeSessions([]user.Session{
 		session("last", "1", 300),
 		session("tie b", "b", 200),
 		session("expired", "0", -1),
 		session("tie a", "a", 200),
 		session("tie 9", "9", 200),
 		session("first", "f", 100),
-	})
+	}, uuid.MustParse("a0000000-0000-0000-0000-000000000000"))
 
 	var got []string
-	for _, session := range response.Sessions {
+	for _, session := range sessions {
 		got = append(got, session.Device)
+		if want := session.Device == "tie a"; session.IsThisSession != want {
+			t.Errorf("%s: IsThisSession is %t", session.Device, session.IsThisSession)
+		}
 	}
 	if want := []string{"first", "tie 9", "tie a", "tie b", "last"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)

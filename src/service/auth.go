@@ -263,7 +263,9 @@ func SvcGetThisSession(dbUser *user.DBUser, hashedSessionToken string) *genauth.
 	if session == nil {
 		return nil
 	}
-	return &genauth.GetThisSessionResponse{Session: session.ToProto()}
+	response := &genauth.GetThisSessionResponse{Session: session.ToProto()}
+	response.Session.IsThisSession = true
+	return response
 }
 
 // SvcLogoutHere logs a user out of the session that made the request.

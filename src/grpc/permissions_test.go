@@ -65,6 +65,10 @@ var wantAccess = map[string]access{
 	genauth.Auth_LogoutSomewhere_FullMethodName:  onlySession(genuser.Privileges_NONE),
 	genauth.Auth_LogoutEverywhere_FullMethodName: onlySession(genuser.Privileges_NONE),
 
+	genauth.SessionAdmin_WatchSessions_FullMethodName: sessionOrKey(genuser.Privileges_ADMIN),
+	genauth.SessionAdmin_LogoutSession_FullMethodName: sessionOrKey(genuser.Privileges_ADMIN),
+	genauth.SessionAdmin_LogoutUser_FullMethodName:    sessionOrKey(genuser.Privileges_ADMIN),
+
 	genapikey.ApiKeyService_CreateApiKey_FullMethodName:         onlySession(genuser.Privileges_NONE),
 	genapikey.ApiKeyService_GetThisApiKeyDetails_FullMethodName: onlyAPIKey(genuser.Privileges_NONE),
 	genapikey.ApiKeyService_WatchApiKeys_FullMethodName:         sessionOrKey(genuser.Privileges_NONE),

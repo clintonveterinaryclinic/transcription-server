@@ -87,6 +87,9 @@ A request goes through the interceptors, then `grpc`, `service`, and `repository
 | | `ResumeApiKey` | Logged in, not with an API key | Lets a paused API key work again |
 | | `DeleteApiKey` | Logged in | Deletes one of your API keys |
 | | `DeleteAllApiKeys` | Logged in | Deletes all of your API keys |
+| `SessionAdmin` | `WatchSessions` | `ADMIN` | Streams the active sessions of everyone, grouped by user |
+| | `LogoutSession` | `ADMIN` | Ends one session of a user |
+| | `LogoutUser` | `ADMIN` | Ends all sessions of a user |
 | `ApiKeyAdmin` | `WatchApiKeys` | `ADMIN` | Streams the API keys of everyone, and whose they are |
 | | `PauseApiKey` | `ADMIN` | Pauses an API key of anyone |
 | | `PauseAllApiKeys` | `ADMIN` | Pauses the API keys of everyone |
@@ -398,7 +401,9 @@ Logging in returns a session token. Send it in the `x-session-token` metadata of
 - Only a SHA-256 hash of the token is saved, so the token can't be read from the database.
 - Sessions are saved inside their user. That way, checking the session limit and adding the session is one atomic update.
 - A user can have `MAX_SESSIONS` sessions. After that, they have to log out somewhere before they can log in again.
-- An expired session can't be used, even if it's still in the database. They are removed when the user logs in, and while they have a `WatchSessions` stream open.
+- An expired session can't be used, even if it's still in the database. They are removed when the user logs in, while they have a `WatchSessions` stream open, and while an admin has the one of `SessionAdmin` open.
+- `is_this_session` marks the session that a request was made with.
+- **Admins** can see and end the sessions of everyone with `SessionAdmin`, also the ones of other admins. That doesn't touch their [API keys](#api-keys), and they can log in again. To stop that, change their state too.
 - If the password or state changes while someone is logging in, they don't get a session.
 
 ## API keys
@@ -457,6 +462,7 @@ var requirements = []Requirement{
 	),
 	RequireAPIKey(genapikey.ApiKeyService_GetThisApiKeyDetails_FullMethodName),
 	RequireAtLeastAdmin(allOf(genapikey.ApiKeyAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(allOf(genauth.SessionAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genwebhook.WebhookAdmin_ServiceDesc)),
@@ -490,13 +496,13 @@ var requirements = []Requirement{
 - `allOf` is every request of a service, including ones that are added later.
 - A request that is listed more than once needs all of them.
 
-Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, `StreamAudio`, and `WatchApiKeys` of `ApiKeyAdmin` do that with `PermissionDenied`.
+Privileges are read from the database for every request, so changing them works right away. Streams are only checked when they start, so one that needs privileges has to end itself when they are lowered. `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, `StreamAudio`, `WatchApiKeys` of `ApiKeyAdmin`, and `WatchSessions` of `SessionAdmin` do that with `PermissionDenied`.
 
 ## Streams
-`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `WatchApiKeys` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and to the rooms, transcriptions, chats, question trees, analyses, webhooks, or microphone servers if it sends those. `WatchApiKeys` of `ApiKeyAdmin` gets the changes to every user. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
+`WatchSessions`, `WatchMyDetails`, `WatchRooms`, `WatchTranscription`, `WatchChat`, `WatchTrees`, `WatchAnalysis`, `WatchWebhooks`, `WatchMicrophoneServers`, and `WatchApiKeys` send the current state right away, then again every time it changes. They use a MongoDB change stream, which is why MongoDB has to be a replica set. It only gets changes to that user, and to the rooms, transcriptions, chats, question trees, analyses, webhooks, or microphone servers if it sends those. `WatchApiKeys` of `ApiKeyAdmin` and `WatchSessions` of `SessionAdmin` get the changes to every user. `WatchTranscription` and `WatchChat` only send the text that is new after the first time. `StreamAudio` sends audio instead, but uses a change stream in the same way to know when it has to end. See [Listening](#listening).
 
 - **Ending:** The interceptor only checks the session or API key when a stream starts. After that, the stream ends itself with `Unauthenticated` when the user is logged out or no longer active, or when the session expires. With an API key, also when that is paused, deleted, or expired.
-- **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`. Removing one is a change, so the new list is sent.
+- **Expired sessions:** `WatchSessions` removes the expired sessions of its user every `WATCH_SESSIONS_POLLING_PERIOD_S`, and the one of `SessionAdmin` the ones of everyone. Removing one is a change, so the new list is sent.
 - **Order of sessions:** The ones that expire first are at the top, then sorted by UUID.
 - **New streams:** Use `watchWhileLoggedIn` in `src/service/watch.go`, and give it the other collections to watch. It ends the stream with the session or API key, and only needs one change stream for everything. For text that is added to, use `watchText`.
 - **Limit:** All users together can have `MAX_OPEN_STREAMS` open, and someone who listens to a microphone counts too. Every stream has one change stream. A change stream keeps a database connection busy, so the connection pool is always 100 bigger than this. That leaves room for the other requests.
@@ -654,12 +660,6 @@ transcription.example.com {
 ```
 Caddy gets the certificate by itself. Clients then connect to `https://transcription.example.com`. Webhooks use the same address, so set `WEBHOOK_URL` to that too.
 
-## Tests
-With the databases started:
-```
-make test
-```
-It loads the env files first, and works inside and outside of the dev container.
 ## Installing it as a service
 Read [Deploying](#deploying) first. If it was built somewhere else, copy the `dist` and `deploy` directories and the `Makefile` to the computer it should run on. Then run this from the directory that has them:
 ```
@@ -682,7 +682,13 @@ From now on it starts with the computer, and again after 5 seconds if it stops.
 
 It runs as a temporary user that can't change any files. If you change what the server needs, also change `deploy/transcription-server.service`.
 
-The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, listening, and API key tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
+## Tests
+With the databases started:
+```
+make test
+```
+It loads the env files first, and works inside and outside of the dev container.
+The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, listening, session, and API key tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request, who can use it, and if that works with an API key. It fails if a request is missing, so a new one can't be left open by accident.
 

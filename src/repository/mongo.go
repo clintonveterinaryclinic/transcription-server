@@ -740,6 +740,56 @@ func ClearExpiredSessionsByUuid(ctx context.Context, db *mongo.Database, userUUI
 	return nil
 }
 
+// ClearExpiredSessions removes the expired sessions of everyone. Only changes the users who
+// have one.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//
+// # Returns
+//
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func ClearExpiredSessions(ctx context.Context, db *mongo.Database) *genutil.Problem {
+	expired := bson.M{"$lte": time.Now().Unix()}
+	if _, err := db.Collection(user.Collection).UpdateMany(ctx, bson.M{"sessions.expiration": expired},
+		bson.M{"$pull": bson.M{"sessions": bson.M{"expiration": expired}}}); err != nil {
+		return makeServerProblem("Unable to clear expired sessions", err)
+	}
+	return nil
+}
+
+// GetUsersWithSessions gets everyone who has at least one session that isn't expired.
+//
+// # Parameters
+//
+//   - ctx: Context of the request
+//   - db: DB Client
+//
+// # Returns
+//
+//   - []user.DBUser: Sorted by username. Only their UUID, Username, FirstName, LastName, and Sessions are set, and those don't have their hash. Expired ones can be in it too. So don't save these users back to the database.
+//   - *genutil.Problem: Pointer to a potential problem that came up. Nil if there were no problems.
+func GetUsersWithSessions(ctx context.Context, db *mongo.Database) ([]user.DBUser, *genutil.Problem) {
+	var users []user.DBUser
+	cursor, err := db.Collection(user.Collection).Find(ctx,
+		bson.M{"sessions.expiration": bson.M{"$gt": time.Now().Unix()}}, options.Find().
+			SetSort(bson.D{{Key: "username", Value: 1}}).
+			SetProjection(bson.M{
+				"username": 1, "first_name": 1, "last_name": 1,
+				"sessions.session_uuid": 1, "sessions.expiration": 1, "sessions.device_name": 1,
+			}))
+	if err == nil {
+		// All also closes the cursor
+		err = cursor.All(ctx, &users)
+	}
+	if err != nil {
+		return nil, makeServerProblem("Unable to get the sessions", err)
+	}
+	return users, nil
+}
+
 func ClearExpiredSessionsByUsername(ctx context.Context, db *mongo.Database, username string) *genutil.Problem {
 	expired := bson.M{"$lte": time.Now().Unix()}
 

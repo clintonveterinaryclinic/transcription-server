@@ -43,6 +43,7 @@ var requirements = []Requirement{
 	),
 	RequireAPIKey(genapikey.ApiKeyService_GetThisApiKeyDetails_FullMethodName),
 	RequireAtLeastAdmin(allOf(genapikey.ApiKeyAdmin_ServiceDesc)),
+	RequireAtLeastAdmin(allOf(genauth.SessionAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genuser.UserAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genmicrophone.MicrophoneAdmin_ServiceDesc)),
 	RequireAtLeastAdmin(allOf(genwebhook.WebhookAdmin_ServiceDesc)),

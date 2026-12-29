@@ -42,17 +42,19 @@ var errCredentialExpired = errors.New("session or API key expired")
 func SvcWatchSessions(ctx context.Context, db *mongo.Database, dbUser *user.DBUser, credential user.Credential, send func(*genauth.GetSessionsResponse) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go clearExpiredSessionsUntilDone(ctx, db, dbUser.UUID)
+	go clearExpiredSessionsUntilDone(ctx, func(ctx context.Context) {
+		repository.ClearExpiredSessionsByUuid(ctx, db, dbUser.UUID)
+	})
 
 	return watchWhileLoggedIn(ctx, db, dbUser, credential, send, func(_ context.Context, current *user.DBUser) (*genauth.GetSessionsResponse, error) {
-		return makeSessionsResponse(current.Sessions), nil
+		return &genauth.GetSessionsResponse{Sessions: makeSessions(current.Sessions, findSessionUUID(current, credential))}, nil
 	})
 }
 
-// clearExpiredSessionsUntilDone removes the expired sessions of a user every
+// clearExpiredSessionsUntilDone removes expired sessions every
 // WatchSessionsPollingPeriodS, until the context is canceled. Removing one changes
 // the user, so everyone who is watching them gets a notification.
-func clearExpiredSessionsUntilDone(ctx context.Context, db *mongo.Database, userUUID uuid.UUID) {
+func clearExpiredSessionsUntilDone(ctx context.Context, clear func(context.Context)) {
 	ticker := time.NewTicker(time.Duration(config.GetServerConfig().WatchSessionsPollingPeriodS) * time.Second)
 	defer ticker.Stop()
 	for {
@@ -62,25 +64,47 @@ func clearExpiredSessionsUntilDone(ctx context.Context, db *mongo.Database, user
 		case <-ticker.C:
 			// Problems are already logged, and we try again next time. Not
 			// canceled with the stream, that would be logged as a problem.
-			repository.ClearExpiredSessionsByUuid(context.WithoutCancel(ctx), db, userUUID)
+			clear(context.WithoutCancel(ctx))
 		}
 	}
 }
 
-// makeSessionsResponse converts sessions to a response. The ones that expire first
-// are at the top, and sorted by UUID if they expire at the same time.
-func makeSessionsResponse(sessions []user.Session) *genauth.GetSessionsResponse {
-	response := &genauth.GetSessionsResponse{}
+// makeSessions converts the sessions that aren't expired to what we send to clients. The
+// ones that expire first are at the top, and sorted by UUID if they expire at the same time.
+//
+// # Parameters
+//
+//   - sessions:
+//   - this: The one that the request was made with, see findSessionUUID
+//
+// # Returns
+//
+//   - []*genauth.Session:
+func makeSessions(sessions []user.Session, this uuid.UUID) []*genauth.Session {
+	var converted []*genauth.Session
 	for _, session := range sessions {
 		// It may have expired since they were last cleared
 		if !session.IsExpired() {
-			response.Sessions = append(response.Sessions, session.ToProto())
+			current := session.ToProto()
+			current.IsThisSession = session.UUID == this
+			converted = append(converted, current)
 		}
 	}
-	slices.SortFunc(response.Sessions, func(a, b *genauth.Session) int {
+	slices.SortFunc(converted, func(a, b *genauth.Session) int {
 		return cmp.Or(cmp.Compare(a.Expiration, b.Expiration), cmp.Compare(a.Uuid, b.Uuid))
 	})
-	return response
+	return converted
+}
+
+// findSessionUUID is the UUID of the session that a request was made with. uuid.Nil if it
+// was made with an API key.
+func findSessionUUID(dbUser *user.DBUser, credential user.Credential) uuid.UUID {
+	if credential.IsSession() {
+		if session := dbUser.FindSession(credential.HashedSessionToken); session != nil {
+			return session.UUID
+		}
+	}
+	return uuid.Nil
 }
 
 // SvcWatchMyDetails sends the details of the user who made the request, and sends

@@ -47,6 +47,7 @@ import (
 	grpcmicrophoneadmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/microphoneadmin"
 	grpcnoauth "github.com/clintonveterinaryclinic/transcription-server/src/grpc/noauth"
 	grpcroom "github.com/clintonveterinaryclinic/transcription-server/src/grpc/room"
+	grpcsessionadmin "github.com/clintonveterinaryclinic/transcription-server/src/grpc/sessionadmin"
 	grpctranscription "github.com/clintonveterinaryclinic/transcription-server/src/grpc/transcription"
 	grpctree "github.com/clintonveterinaryclinic/transcription-server/src/grpc/tree"
 	grpcuser "github.com/clintonveterinaryclinic/transcription-server/src/grpc/user"
@@ -119,6 +120,7 @@ func registerServices(server *grpc.Server, tools *grpcimpl.Tools) {
 	genuser.RegisterUserServiceServer(server, &grpcuser.Server{Tools: tools})
 	genuser.RegisterUserAdminServer(server, &grpcuseradmin.Server{Tools: tools})
 	genauth.RegisterAuthServer(server, &grpcauth.Server{Tools: tools})
+	genauth.RegisterSessionAdminServer(server, &grpcsessionadmin.Server{Tools: tools})
 	genmicrophone.RegisterMicrophoneAdminServer(server, &grpcmicrophoneadmin.Server{Tools: tools})
 	genroom.RegisterRoomServiceServer(server, &grpcroom.Server{Tools: tools})
 	gentranscription.RegisterTranscriptionServiceServer(server, &grpctranscription.Server{Tools: tools})
