@@ -1,0 +1,20 @@
+[Unit]
+Description=Transcription server
+Documentation=https://github.com/clintonveterinaryclinic/transcription-server
+# SERVER_GRPC_IP can only be used once the network has it
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/transcription-server
+EnvironmentFile=/etc/transcription/transcription-server.env
+Restart=always
+RestartSec=5
+
+# Runs as a temporary user that can't change any files. Everything is in MongoDB.
+DynamicUser=yes
+PrivateDevices=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -23,6 +23,7 @@ It records what is said in a room as text. The microphones are on [transcription
 - [Database](#database)
 - [Configuration](#configuration)
 - [Deploying](#deploying)
+- [Installing it as a service](#installing-it-as-a-service)
 - [Tests](#tests)
 - [Adding a request](#adding-a-request)
 - [Known limitations](#known-limitations)
@@ -567,7 +568,7 @@ Never give the root account to the server. The tests do use it, because they mak
 ## Configuration
 Everything is set with environment variables, and all of them are required except `SERVER_GRPC_IP`, `SERVER_HTTP_IP`, `MONGO_DIRECT`, and the ones for the first admin. The ones for development are in `local-dev/env`.
 
-The server checks them when it starts, and stops if a number is out of range. New ones need a check in `getProblems` in `src/config/server_config.go`.
+The server checks them when it starts, and stops if a number is out of range. New ones need a check in `getProblems` in `src/config/server_config.go`, and have to be added to `deploy/transcription-server.env`.
 
 | Variable | Development | Purpose |
 | --- | --- | --- |
@@ -659,6 +660,28 @@ With the databases started:
 make test
 ```
 It loads the env files first, and works inside and outside of the dev container.
+## Installing it as a service
+Read [Deploying](#deploying) first. If it was built somewhere else, copy the `dist` and `deploy` directories and the `Makefile` to the computer it should run on. Then run this from the directory that has them:
+```
+sudo make install
+sudo nano /etc/transcription/transcription-server.env
+```
+At least set `WEBHOOK_URL`, `MONGO_PASSWORD`, and the settings for [the first admin](#making-the-first-admin). Only root can read the file. It only listens on `127.0.0.1` unless you change that. Then start it:
+```
+sudo systemctl start transcription-server
+```
+From now on it starts with the computer, and again after 5 seconds if it stops.
+
+| To | Run |
+| --- | --- |
+| Check that it's running | `systemctl status transcription-server` |
+| Read the log | `journalctl -u transcription-server -f` |
+| Use changes to the settings | `sudo systemctl restart transcription-server` |
+| Update it | `sudo make install` with the new version. It keeps your settings, and restarts the service if it's running. If there are new settings, it says which ones to add first. |
+| Remove it | `sudo make uninstall`. It keeps the settings. |
+
+It runs as a temporary user that can't change any files. If you change what the server needs, also change `deploy/transcription-server.service`.
+
 The repository, login, admin, search, room, recording, chat, question tree, analysis, webhook, microphone server, listening, and API key tests use a real MongoDB. Each one makes its own database and drops it afterwards, so they never touch your development data. They are skipped if the env files aren't loaded.
 
 `TestMethodPrivileges` has a list of every request, who can use it, and if that works with an API key. It fails if a request is missing, so a new one can't be left open by accident.
